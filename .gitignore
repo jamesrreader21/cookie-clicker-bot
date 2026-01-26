@@ -1,0 +1,23 @@
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Electron/Build
+dist/
+release-builds/
+*.exe
+
+# User Data
+SpacePuppetBakery.txt
+bookmarklet_info.txt
+
+# Temp/Test Files
+debug_merriness.js
+test_fix.js
+test_enhanced_fix.js
+
+# OS Files
+.DS_Store
+Thumbs.db

@@ -1,67 +1,44 @@
-# 🍪 Cookie Clicker Omniscient Bot V5
+# Cookie Clicker - Omniscient Bot (v9.0.0 — Grandmaster Edition)
 
-The ultimate AI-driven bot for [Cookie Clicker](https://orteil.dashnet.org/cookieclicker/), designed for maximum efficiency, record-time completion, and 100% feature coverage.
+An endgame-complete Cookie Clicker automation companion engineered to dominate every phase from 0 cookies to full 34-seed Garden completion, Lucky 7s / Endless Cycle ascensions, Hexa-Cast Caramelized combos, Multi-Wave Godzamok, and Dragon Orbs natural GC farming. Verified directly against Cookie Clicker v2.058 (`01/13/2026 - housekeeping`).
 
-## 🚀 Features
+## Quick Ways to Run
 
-*   **Omniscient Optimizer**: Simulates every possible purchase in real-time to find the mathematical best ROI.
-*   **ACE Learning Layer**: An Adaptive Correction Engine that learns from actual game state changes to account for hidden synergies and multipliers.
-*   **Combo Stacking**: Automatically manages "Force the Hand of Fate" and other spells during high-multiplier buffs (Frenzies, Building Specials).
-*   **Minigame Master**:
-    *   **Garden**: Auto-plants and harvests based on active buffs.
-    *   **Stock Market**: Runs an aggressive trend-following algorithm for maximum profit.
-    *   **Pantheon**: Precisely slots spirits (Godzamok, Mokalsium, etc.) for optimal phases.
-    *   **Grimoire**: Strategic mana management including triple-stacking using Sugar Lumps.
-*   **Dragon Trainer**: Auto-levels Krumblor and shifts auras (Radiant Appetite, etc.) for peak efficiency.
-*   **Auto-Ascension**: Ascends at optimal prestige levels and handles re-investment automatically.
+### Option A: Browser (Tampermonkey)
+1. Install the **Tampermonkey** extension in Chrome, Edge, or Firefox.
+2. Open Tampermonkey → **Create a new script**.
+3. Replace the contents with `bot.user.js` from this folder and press **Ctrl + S** to save.
+4. Open [Cookie Clicker](https://orteil.dashnet.org/cookieclicker/) — the **Omniscient Bot** panel will appear in the **bottom-left corner** automatically (leaving the right-side store completely clear).
 
----
+### Option B: Desktop App
+Double-click `launch_game.bat` (or run `npm install` then `npm start` in this folder to launch the standalone desktop window with `backgroundThrottling: false` and automatic save backups).
 
-## 🛠️ How to Use
+## Grandmaster Features (v9.0.0)
 
-### Method 1: Desktop App (Recommended for Automation)
-This provides a standalone window with automatic save/load capabilities.
+- **Multi-Wave Godzamok & Pantheon Synchronization**:
+  - Automatically rebuys the cheap sacrifice building (`<= 5%` of bank) and triggers Wave 2 / Wave 3 `Devastation` inside active `Click frenzy` / `Dragonflight` windows (`>= 6s` left) for continuous overlapping click multipliers.
+  - Keeps **Godzamok** in Diamond during long `>= 11s` Click Frenzies without Elder Frenzy so Wave 2 fires seamlessly, only swapping **Mokalsium** in on Elder Frenzy or the final click wave, and swapping **Skruuia** into Diamond before pre-ascension wrinkler cash-out.
+- **Hexa-Cast Caramelized Combo & Ripe Sugar Lump Harvesting**:
+  - Auto-harvests ripe Sugar Lumps (`Game.clickLump()`), while holding ripe **Caramelized** lumps (`msToOverripe > 120s`) when a lump refill cooldown reset unlocks a 6-cast Mega-Combo (`Quad-Cast` + Caramelized harvest + 2 more FtHoF casts!).
+- **Full Grimoire Speedrun Spell Arsenal**:
+  - **Diminish Ineptitude (`Magic adept` / `Magic inept`)**: Automatically casts Diminish Ineptitude before a planned FtHoF when a Click Frenzy or Building Special would otherwise backfire, or intentionally forces a backfire to turn an `Elder Frenzy` (`blood frenzy`) roll reliable.
+  - **Stretch Time**: Casts `Stretch Time` during Mega-Combos (`EF + CF` or `CF + BS`) when it will not cause buff-loss backfire.
+  - **Gambler's Fever Dream**: Burns dead FtHoF queue positions at half mana cost when a high-value spell is 3+ casts away and safe against backfire.
+  - **Spontaneous Edifice & Conjure Baked Goods**: Builds free top-tier buildings (`< 400` cap) near full mana and bursts Conjure Baked Goods during natural Frenzies when no combo spell is queued.
+- **Dragon Orbs & Dragonflight Protection**:
+  - Automatically pulses **Dragon Orbs** (selling 1 cheap top-tier building at `< 1%` of bank) when idle with 0 buffs and 0 GCs on screen to spawn free natural Golden Cookies on demand.
+  - **Dragonflight Click Frenzy Protection**: When a `Click frenzy` (`> 5s` left) is active and `Dragonflight` aura is equipped, holds natural GCs to protect the 80% Dragonflight-kills-Click-Frenzy rule while still clicking Reindeer immediately.
+- **Buff-Safe Garden Planting & Custom Garden Modes**:
+  - Blocks expensive CpS-scaled planting (`cost >= 15` min CpS) during inflated Golden Cookie buffs (planting cheaply during Clot/unbuffed instead), with selectable **Garden Mode** (`Auto`, `Breed`, `Combo`, `Whiskerbloom`).
+- **Endless Cycle & 10× Deep Endgame Scaling**:
+  - Automatically jumps to `10×` prestige scaling once all Heavenly Upgrades are bought, plus an opt-in **Endless Cycle** toggle for rapid 1 HC ascension farming toward the 1,000-ascension Shadow Achievement.
+- **All v8.0.0 Domination Systems Included**:
+  - Zero-jitter 50 cps clicker + Perf Mode, deterministic ARC4 FtHoF queue aligner + Season-Toggle Shifting, live Dragon Aura CpS simulator + Krumblor petting, 34-seed Garden breeder + Auto-Freeze + Sacrifice, Lucky 7s timing, Stock Liquidation + Debt Evasion + Smart Wrinkler Cash-Out, and Free Milk Achievement Booster.
 
-1.  **Install Node.js**: Ensure you have [Node.js](https://nodejs.org/) installed.
-2.  **Install Dependencies**:
-    ```bash
-    npm install
-    ```
-3.  **Run the Bot**:
-    ```bash
-    npm start
-    ```
-4.  **Auto-Save**: The bot will load your save from `SpacePuppetBakery.txt` on launch and save your progress back to it on exit.
+## Dashboard Controls
 
-### Method 2: Browser Extension (Tampermonkey)
-Best for running in your normal browser while you play.
-
-1.  Install the **Tampermonkey** extension for your browser.
-2.  Drag the `bot.user.js` file from this project into your browser.
-3.  Click **Install**.
-4.  The bot will now load automatically whenever you visit the Cookie Clicker website.
-
-### Method 3: Console Inject (Quickest)
-1.  Open Cookie Clicker in your browser.
-2.  Press **F12** to open the developer tools and go to the **Console** tab.
-3.  Copy the contents of `bot.user.js` and paste it into the console, then hit **Enter**.
-
----
-
-## 🔧 Technical Details
-
-### Adaptive Strategy Engine
-Unlike simple bots that just click, this bot calculates the "Total Cost to Payback" for every building and upgrade. It accounts for:
-- Price scaling of buildings.
-- Production bonuses from achievements.
-- Synergies between buildings and upgrades.
-- The value of clicking power vs. passive income.
-
-### Recent Stability Fixes
-- **Accurate Pricing**: The bot now queries the live game state for upgrade prices, overcoming issues where base prices were used instead of dynamic prices (e.g., "Increased merriness").
-- **Enhanced Validation**: Every potential purchase is validated for availability, unlock status, and affordability before the optimizer attempts to execute.
-
----
-
-## 📜 License
-This project is for educational and entertainment purposes. Cookie Clicker is owned by Orteil and DashNet.
+- **Header (`Pause` / `Resume`, `_`, Live Multiplier Badge & Phase Badge)**: Drag the top bar to move the panel anywhere on screen. Displays live phase (`Early Run`, `FtHoF Ready`, `2x Ready`, `4x Ready`, `COMBO`, `MEGA COMBO`, `Ascending`) and live CpS/Click combo multiplier (`123.4K×`).
+- **Next Purchase & Ascension Goal Cards**: Shows exact progress including Lucky Reserve (`+res`), ETA, and live Ascension progress (`Ascend: X / Y HC`).
+- **Live Stats Strip**: Shows **Mode**, **State**, live **Clicks/s** (`49/s`), and **Bought** count.
+- **Quick Toggle Pills**: **Click**, **Buy**, **AI** (opt-in TensorFlow.js), **Mini**, **Ascend**, **Orbs**, **Garden** (`Auto`/`Breed`/`Combo`/`Whisker`), and **Endless**.
+- **Activity / Modules Tabs**: Switch between the live event log and a 10-panel summary (**Grimoire**, **FtHoF Queue** 4-cast preview, **Lump**, **Best Combo**, **Dragon**, **Garden**, **Garden Mode**, **Season & Drops**, **Pantheon**, **Stocks**) plus **Perf Mode** and **Reset & Retrain AI** buttons.

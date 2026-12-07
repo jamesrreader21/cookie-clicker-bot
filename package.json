@@ -1,14 +1,15 @@
 {
-    "name": "cookie-clicker-smart-bot",
-    "version": "1.0.0",
-    "description": "Desktop Application wrapper for Cookie Clicker AI Bot",
+    "name": "cookie-clicker-omniscient-bot",
+    "version": "9.0.0",
+    "description": "Desktop Application wrapper and UserScript for Cookie Clicker Omniscient Bot",
     "main": "electron-main.js",
     "scripts": {
         "start": "electron .",
-        "build": "electron-packager . CookieBotAI --platform=win32 --arch=x64 --out=release-builds --overwrite"
+        "test": "node --test \"tests/*.test.cjs\"",
+        "build": "electron-packager . CookieBotAI --platform=win32 --arch=x64 --out=release-builds --overwrite --ignore=\"^/tests$\""
     },
     "devDependencies": {
-        "electron": "^28.0.0",
+        "electron": "^45.5.0",
         "electron-packager": "^17.1.2"
     }
 }

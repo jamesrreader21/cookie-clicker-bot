@@ -3,20 +3,17 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+*.log
 
 # Electron/Build
 dist/
 release-builds/
 *.exe
 
-# User Data
+# User Data / Save Backups
 SpacePuppetBakery.txt
 bookmarklet_info.txt
-
-# Temp/Test Files
-debug_merriness.js
-test_fix.js
-test_enhanced_fix.js
+cookie_save*.txt
 
 # OS Files
 .DS_Store

@@ -110,7 +110,7 @@ function createWindow() {
     const win = new BrowserWindow({
         width: 1280,
         height: 720,
-        title: 'Cookie Clicker - Omniscient Bot v9.0',
+        title: 'Cookie Clicker - Omniscient Bot v9.2',
         webPreferences: { nodeIntegration: false, contextIsolation: true, backgroundThrottling: false }
     });
     const savePath = path.join(app.getPath('userData'), SAVE_NAME);

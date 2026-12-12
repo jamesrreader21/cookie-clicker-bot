@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cookie Clicker - Omniscient Bot
 // @namespace    https://github.com/SmartCookie/Optimizer
-// @version      9.2.0
+// @version      9.2.1
 // @description  Grandmaster Completionist Cookie Clicker bot: deterministic v2.058 FtHoF + GFD (exact 0.50 floor) forecaster, Hexa-Cast Caramelized synergy, multi-wave Godzamok, Pantheon Cyclius UTC + Rigidel lump boost, Fortune GC combo hold, Cursed Finger free garden planting, Cursor Lv20 Luminous gloves, Dragon Orbs, and zero-jitter 50 cps clicking.
 // @author       James Reader
 // @match        https://orteil.dashnet.org/cookieclicker/*
@@ -5233,7 +5233,7 @@
                     <div class="bot-brand">
                         <span id="bot-status-dot" class="bot-dot"></span>
                         <span class="bot-title">Omniscient Bot</span>
-                        <span class="bot-badge">v9.1</span>
+                        <span class="bot-badge">v9.2</span>
                         <span id="bot-phase-badge" class="bot-phase-badge">Grandmaster</span>
                     </div>
                     <div class="bot-header-actions">

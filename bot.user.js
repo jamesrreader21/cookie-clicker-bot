@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Cookie Clicker - Omniscient Bot
 // @namespace    https://github.com/SmartCookie/Optimizer
-// @version      9.0.0
-// @description  Grandmaster Edition Cookie Clicker bot: deterministic v2.058 FtHoF forecaster + Diminish Ineptitude/Stretch Time/GFD/Spontaneous Edifice, Hexa-Cast Caramelized synergy, multi-wave Godzamok re-sell, Dragon Orbs GC spawning, 34-seed Garden auto-breeder + buff-safe planting + auto-freeze, Skruuia/Lucky 7s/10x ascension, smart wrinklers, and zero-jitter 50 cps clicking.
+// @version      9.2.0
+// @description  Grandmaster Completionist Cookie Clicker bot: deterministic v2.058 FtHoF + GFD (exact 0.50 floor) forecaster, Hexa-Cast Caramelized synergy, multi-wave Godzamok, Pantheon Cyclius UTC + Rigidel lump boost, Fortune GC combo hold, Cursed Finger free garden planting, Cursor Lv20 Luminous gloves, Dragon Orbs, and zero-jitter 50 cps clicking.
 // @author       James Reader
 // @match        https://orteil.dashnet.org/cookieclicker/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=dashnet.org
@@ -58,6 +58,9 @@
         dragonOrbs: true,
         gardenMode: 'auto',
         endlessCycle: false,
+        completionMode: true,
+        gaseousGoal: false,
+        lumpSacrifice: true,
         perfMode: false,
         minimized: false,
         activeTab: 'logs',
@@ -79,8 +82,11 @@
                     if (typeof parsed.autoAscend === 'boolean') Settings.autoAscend = parsed.autoAscend;
                     if (typeof parsed.luckyReserve === 'boolean') Settings.luckyReserve = parsed.luckyReserve;
                     if (typeof parsed.dragonOrbs === 'boolean') Settings.dragonOrbs = parsed.dragonOrbs;
-                    if (['auto', 'breed', 'combo', 'whiskerbloom'].includes(parsed.gardenMode)) Settings.gardenMode = parsed.gardenMode;
+                    if (['auto', 'breed', 'combo', 'whiskerbloom', 'lumps'].includes(parsed.gardenMode)) Settings.gardenMode = parsed.gardenMode;
                     if (typeof parsed.endlessCycle === 'boolean') Settings.endlessCycle = parsed.endlessCycle;
+                    if (typeof parsed.completionMode === 'boolean') Settings.completionMode = parsed.completionMode;
+                    if (typeof parsed.gaseousGoal === 'boolean') Settings.gaseousGoal = parsed.gaseousGoal;
+                    if (typeof parsed.lumpSacrifice === 'boolean') Settings.lumpSacrifice = parsed.lumpSacrifice;
                     if (typeof parsed.perfMode === 'boolean') Settings.perfMode = parsed.perfMode;
                     if (typeof parsed.minimized === 'boolean') Settings.minimized = parsed.minimized;
                     if (parsed.activeTab === 'logs' || parsed.activeTab === 'modules') Settings.activeTab = parsed.activeTab;
@@ -129,6 +135,9 @@
                 dragonOrbs: Settings.dragonOrbs,
                 gardenMode: Settings.gardenMode,
                 endlessCycle: Settings.endlessCycle,
+                completionMode: Settings.completionMode,
+                gaseousGoal: Settings.gaseousGoal,
+                lumpSacrifice: Settings.lumpSacrifice,
                 perfMode: Settings.perfMode,
                 minimized: Settings.minimized,
                 activeTab: Settings.activeTab,
@@ -439,14 +448,17 @@
         getLumpState: () => {
             if (typeof Game.lumpT !== 'number' || Game.lumpT <= 0) return null;
             const LUMP_TYPE_NAMES = ['Normal', 'Bifurcated', 'Golden', 'Meaty', 'Caramelized'];
+            const matureAge = Number.isFinite(Game.lumpMatureAge) && Game.lumpMatureAge > 0 ? Game.lumpMatureAge : 72_000_000;
             const ripeAge = Number.isFinite(Game.lumpRipeAge) && Game.lumpRipeAge > 0 ? Game.lumpRipeAge : 82_800_000;
             const overripeAge = Number.isFinite(Game.lumpOverripeAge) && Game.lumpOverripeAge > 0 ? Game.lumpOverripeAge : 86_400_000;
             const age = Math.max(0, Date.now() - Game.lumpT);
             const type = Number.isFinite(Game.lumpCurrentType) ? Game.lumpCurrentType : 0;
             return {
                 age,
+                matureAge,
                 ripeAge,
                 overripeAge,
+                isMature: age >= matureAge,
                 isRipe: age >= ripeAge,
                 msToRipe: Math.max(0, ripeAge - age),
                 msToOverripe: Math.max(0, overripeAge - age),
@@ -457,6 +469,12 @@
         harvestRipeLump: () => {
             const state = GameBridge.getLumpState();
             if (!state || !state.isRipe || typeof Game.clickLump !== 'function') return false;
+            GameBridge.withNoLumpPrompt(() => Game.clickLump());
+            return true;
+        },
+        harvestMatureLump: () => {
+            const state = GameBridge.getLumpState();
+            if (!state || !state.isMature || state.isRipe || typeof Game.clickLump !== 'function') return false;
             GameBridge.withNoLumpPrompt(() => Game.clickLump());
             return true;
         },
@@ -535,10 +553,31 @@
             if (!upg) return 0;
             return typeof upg.getPrice === 'function' ? upg.getPrice() : (upg.basePrice || 0);
         },
+        _fortuneGcSeenAt: 0,
         clickTicker: () => {
-            if (Game.TickerEffect?.type === 'fortune' && Game.tickerL?.click) {
-                Game.tickerL.click();
+            if (Game.TickerEffect?.type !== 'fortune' || !Game.tickerL?.click) {
+                GameBridge._fortuneGcSeenAt = 0;
+                return false;
             }
+            // Verified live v2.058 (main.js L7946-7950): 'fortuneGC' spawns a guaranteed non-wrath Golden Cookie.
+            // Hold fortuneGC briefly during idle waiting for a Frenzy/BS combo, clicking before the 10s ticker rotates!
+            if (Game.TickerEffect.sub === 'fortuneGC') {
+                const now = Date.now();
+                if (!GameBridge._fortuneGcSeenAt) GameBridge._fortuneGcSeenAt = now;
+                const heldMs = now - GameBridge._fortuneGcSeenAt;
+                const buffs = Object.values(Game.buffs || {});
+                const hasComboSeed = buffs.some(b => {
+                    const n = (b?.name || '').toLowerCase();
+                    return n === 'frenzy' || n === 'dragon harvest' || n === 'elder frenzy' || b?.type?.name === 'building buff';
+                });
+                const expiringSoon = heldMs >= 7000 || (typeof Game.TickerAge === 'number' && Game.TickerAge <= 60);
+                if (!hasComboSeed && !expiringSoon) {
+                    return false;
+                }
+            }
+            GameBridge._fortuneGcSeenAt = 0;
+            Game.tickerL.click();
+            return true;
         },
         isGoldenSwitchOn: () => !!Game.Has?.('Golden switch [off]') || !!Game.Upgrades?.['Golden switch [off]']?.bought,
         setGoldenSwitch: (state) => {
@@ -932,6 +971,8 @@
         didOldenDays: false,
         didWhatsInAName: false,
         didGift: false,
+        didInHerLikeness: false,
+        _fourLeafHoldUntil: 0,
 
         reset: () => {
             AchievementBooster.tickerClicks = 0;
@@ -941,6 +982,8 @@
             AchievementBooster.didOldenDays = false;
             AchievementBooster.didWhatsInAName = false;
             AchievementBooster.didGift = false;
+            AchievementBooster.didInHerLikeness = false;
+            AchievementBooster._fourLeafHoldUntil = 0;
         },
 
         makeSelfGiftCode: (cookiesAmount = 1) => {
@@ -967,6 +1010,46 @@
             // Hold until < 1 second remains (life < Game.fps), pop immediately once life < fps (with > 3 frame safety floor)
             if (shimmer.life >= fps) return true;
             return false;
+        },
+
+        shouldHoldForFourLeafCookie: (shimmer, allShimmers = []) => {
+            if (!Settings.completionMode) return false;
+            if (!shimmer || shimmer.type !== 'golden') return false;
+            if (typeof Game.HasAchiev !== 'function' || Game.HasAchiev('Four-leaf cookie')) return false;
+            const fps = Number.isFinite(Game.fps) && Game.fps > 0 ? Game.fps : 30;
+            if (Number.isFinite(shimmer.life) && shimmer.life < 2 * fps) return false;
+            const goldenCount = allShimmers.filter(s => s && s.type === 'golden').length;
+            if (goldenCount < 4) return false;
+            const now = Date.now();
+            if (!AchievementBooster._fourLeafHoldUntil) {
+                AchievementBooster._fourLeafHoldUntil = now + 250;
+            }
+            if (now < AchievementBooster._fourLeafHoldUntil) return true;
+            AchievementBooster._fourLeafHoldUntil = 0;
+            return false;
+        },
+
+        getCompletionSummary: () => {
+            const list = Array.isArray(Game.AchievementsById) && Game.AchievementsById.length > 0
+                ? Game.AchievementsById
+                : Object.values(Game.Achievements || {});
+            let normalOwned = 0, normalTotal = 0, shadowOwned = 0, shadowTotal = 0;
+            for (const a of list) {
+                if (!a || a.pool === 'dungeon') continue;
+                if (a.pool === 'shadow') {
+                    shadowTotal++;
+                    if (a.won) shadowOwned++;
+                } else {
+                    normalTotal++;
+                    if (a.won) normalOwned++;
+                }
+            }
+            const hold = AscensionManager.getStockAscensionHold();
+            let focus = 'Combos';
+            if (hold) focus = `${hold.label} $${Format.cookies(hold.profit)}/$${Format.cookies(hold.targetProfit)}`;
+            else if (GardenManager.shouldRepeatSacrifice()) focus = 'Lump Garden';
+            else if (LumpManager.needsLevel10Buildings()) focus = 'Lv10 Lumps';
+            return { normalOwned, normalTotal, shadowOwned, shadowTotal, focus };
         },
 
         tick: () => {
@@ -1044,14 +1127,28 @@
                 }
             }
 
-            // 7. No time like the present (1-cookie self-gift when Wrapping paper owned)
+            // 7. No time like the present (1-cookie self-gift when Wrapping paper owned — supports real v2.058 promptGiftRedeem + #giftCode)
             if (!AchievementBooster.didGift && !Game.HasAchiev('No time like the present') &&
                 Game.Has?.('Wrapping paper') && GameBridge.getCookies() >= 1e9 &&
                 !GameBridge.hasBuff('Gifted out') && (Game.ascensionMode || 0) === 0 && !Game.promptOn) {
                 const code = AchievementBooster.makeSelfGiftCode(1);
                 let redeemed = false;
                 try {
-                    if (typeof Game.redeemGiftCode === 'function') {
+                    if (typeof Game.promptGiftRedeem === 'function' && typeof document !== 'undefined') {
+                        Game.promptGiftRedeem();
+                        const input = document.getElementById?.('giftCode');
+                        const confirmBtn = document.getElementById?.('promptOption0');
+                        if (input && confirmBtn?.click) {
+                            input.value = code;
+                            if (typeof input.dispatchEvent === 'function' && typeof Event === 'function') {
+                                input.dispatchEvent(new Event('change', { bubbles: true }));
+                                input.dispatchEvent(new Event('keyup', { bubbles: true }));
+                            }
+                            confirmBtn.click();
+                            redeemed = true;
+                        }
+                        if (Game.promptOn) GameBridge.closePrompt();
+                    } else if (typeof Game.redeemGiftCode === 'function') {
                         Game.redeemGiftCode(code);
                         redeemed = true;
                     } else if (typeof Game.RedeemGift === 'function') {
@@ -1059,7 +1156,7 @@
                         redeemed = true;
                     } else if (typeof Game.OpenGiftPrompt === 'function' && typeof document !== 'undefined') {
                         Game.OpenGiftPrompt(1);
-                        const input = document.getElementById?.('giftCodeInput');
+                        const input = document.getElementById?.('giftCodeInput') || document.getElementById?.('giftCode');
                         const confirmBtn = document.getElementById?.('promptOption0');
                         if (input && confirmBtn?.click) {
                             input.value = code;
@@ -1074,6 +1171,38 @@
                 if (redeemed) {
                     AchievementBooster.didGift = true;
                     Overlay.log('Milk Booster: Redeemed 1-cookie self-gift for No time like the present!', 'combo');
+                }
+            }
+
+            // 8. In her likeness (Shadow: briefly style You clones as grandma via real YouCustomizer.offsetGene, then restore)
+            if (Settings.completionMode && !AchievementBooster.didInHerLikeness &&
+                !Game.HasAchiev('In her likeness') && (Game.Objects?.['You']?.amount || 0) >= 1 &&
+                Game.YouCustomizer && Array.isArray(Game.YouCustomizer.currentGenes) &&
+                typeof Game.YouCustomizer.offsetGene === 'function' &&
+                Array.isArray(Game.YouCustomizer.genes)) {
+                AchievementBooster.didInHerLikeness = true;
+                const savedGenes = Game.YouCustomizer.currentGenes.slice();
+                const targets = [[0, 9], [1, 1], [3, 2], [5, 2], [6, 0]];
+                try {
+                    const setGeneTo = (idx, desired) => {
+                        const gene = Game.YouCustomizer.genes[idx];
+                        if (!gene || !gene.id) return;
+                        for (let tries = 0; tries < 40 && Game.YouCustomizer.currentGenes[idx] !== desired; tries++) {
+                            Game.YouCustomizer.offsetGene(gene.id, 1);
+                        }
+                    };
+                    for (const [idx, val] of targets) setGeneTo(idx, val);
+                    if (Game.HasAchiev('In her likeness')) {
+                        Overlay.log('Completion: Unlocked In her likeness!', 'combo');
+                    }
+                } finally {
+                    for (let idx = 0; idx < savedGenes.length; idx++) {
+                        const gene = Game.YouCustomizer.genes[idx];
+                        if (!gene || !gene.id) continue;
+                        for (let tries = 0; tries < 40 && Game.YouCustomizer.currentGenes[idx] !== savedGenes[idx]; tries++) {
+                            Game.YouCustomizer.offsetGene(gene.id, 1);
+                        }
+                    }
                 }
             }
         }
@@ -1319,7 +1448,79 @@
                 : (typeof Game.auraMult === 'function' ? (Game.auraMult('Supreme Intellect') || 0) : 0);
             failChance *= 1 + 0.1 * supremeIntellect;
             failChance += extraFail;
+            if (typeof opts.failChanceMax === 'number') {
+                failChance = Math.max(failChance, opts.failChanceMax);
+            }
             return rng() < (1 - failChance);
+        },
+
+        // Verified live v2.058 (minigameGrimoire.js L189-214 & L311-324):
+        // GFD picks deterministically from eligible spells using seed/(spellsCastTotal+offset),
+        // advances spellsCastTotal by +1 immediately, then casts the inner spell 1s later with
+        // {cost: halfCost, failChanceMax: 0.5, passthrough: true} seeded on seed/(spellsCastTotal+offset+1)!
+        predictGFD: (offset = 0, opts = {}) => {
+            const grimoire = opts.grimoire || GameBridge.getGrimoire();
+            const gameSeed = opts.seed !== undefined ? opts.seed : (Game.seed || '');
+            const spellsCastTotal = opts.spellsCastTotal !== undefined
+                ? opts.spellsCastTotal
+                : (grimoire?.spellsCastTotal || 0);
+            const spellsObj = grimoire?.spells || {};
+            const gfdSpell = spellsObj["gambler's fever dream"];
+            if (!gfdSpell) {
+                return { spellKey: null, innerBackfire: true, innerFailChance: 0.5, isSafeBurn: false };
+            }
+
+            const getCost = (sp) => {
+                if (typeof grimoire.getSpellCost === 'function') return grimoire.getSpellCost(sp);
+                const mM = grimoire.magicM || 0;
+                return Math.floor((sp.costMin || 0) + mM * (sp.costPercent || 0));
+            };
+            const currentMagic = opts.magic !== undefined ? opts.magic : (grimoire.magic || 0);
+            const selfCost = getCost(gfdSpell);
+            const eligibleKeys = [];
+            for (const key in spellsObj) {
+                if (key === "gambler's fever dream") continue;
+                const sp = spellsObj[key];
+                if (!sp) continue;
+                if ((currentMagic - selfCost) >= getCost(sp) * 0.5) {
+                    eligibleKeys.push(key);
+                }
+            }
+            if (eligibleKeys.length === 0) {
+                return { spellKey: null, innerBackfire: true, innerFailChance: 0.5, isSafeBurn: false };
+            }
+
+            // 1. GFD itself has no fail property -> always runs win() -> choose(eligibleKeys)
+            const pickRng = createSeededRandom(`${gameSeed}/${spellsCastTotal + offset}`);
+            const chosenKey = eligibleKeys[Math.floor(pickRng() * eligibleKeys.length)];
+
+            // 2. Inner spell runs after GFD increments spellsCastTotal (+1), with failChanceMax: 0.50 floor
+            const extraFail = chosenKey === 'hand of fate' ? 0.15 * GameBridge.getGoldenCookieCount() : 0;
+            const innerSucceeds = FtHoFPlanner.predictSpellSuccess(offset + 1, 0.15, extraFail, {
+                ...opts,
+                grimoire,
+                seed: gameSeed,
+                spellsCastTotal,
+                failChanceMax: 0.5
+            });
+            const innerBackfire = !innerSucceeds;
+
+            // Block dangerous GFD rolls: backfiring CBG (15m Clot), backfiring Spontaneous Edifice (deletes building),
+            // backfiring Stretch Time (shortens buffs), Resurrect Abomination (spawns wrinkler), or accidental FtHoF backfire.
+            const dangerousBackfire = innerBackfire && (
+                chosenKey === 'conjure baked goods' ||
+                chosenKey === 'spontaneous edifice' ||
+                chosenKey === 'stretch time' ||
+                chosenKey === 'hand of fate'
+            );
+            const isSafeBurn = chosenKey !== 'resurrect abomination' && !dangerousBackfire;
+
+            return {
+                spellKey: chosenKey,
+                innerBackfire,
+                innerFailChance: 0.5,
+                isSafeBurn
+            };
         },
 
         findNearestHighValueOffset: (horizon = 25) => {
@@ -1653,8 +1854,9 @@
             }
 
             // Step 3: Bank Loans AFTER Golden Switch (Loan 1 on combo; Loans 2 & 3 on Mega-Combo)
+            // Never stack new Loans while a severe CpS debuff (Loan 1/2 interest or Clot) is active!
             const market = GameBridge.getStocks();
-            if (market && typeof market.takeLoan === 'function') {
+            if (market && typeof market.takeLoan === 'function' && !preState.hasSevereCpsDebuff) {
                 const office = market.officeLevel || 0;
                 const tryLoan = (num, minOffice) => {
                     if (office < minOffice) return;
@@ -1705,6 +1907,9 @@
 
         _shouldCastIntoNaturalBuffs: (grimoire, hasFrenzy, hasDragonHarvest, hasBuildingSpecial) => {
             if (!hasFrenzy && !hasDragonHarvest) return false;
+            const combo = ComboManager.getComboState();
+            // Never waste FtHoF / Wizard Towers / Godzamok during severe CpS debuffs (Loan 1/2 interest -75%/-90% or Clot -50%)!
+            if (combo.hasSevereCpsDebuff) return false;
             if (!FtHoFPlanner.isAvailable()) return hasFrenzy; // Classic fallback when Game.seed absent (unit tests)
 
             const wizard = Game.Objects?.['Wizard tower'];
@@ -1712,6 +1917,21 @@
             const canQuad = Intelligence.canQuadCastNow();
             const windowSize = canQuad ? 3 : (canDual ? 1 : 0);
             const forecast = FtHoFPlanner.forecast(windowSize);
+
+            // Deep-endgame stacked-buff gating: once this run has already baked > 1e8 seconds (~3+ years) of raw CpS,
+            // a solo Frenzy + Click Frenzy barely moves the ascension bar and drains buildings on rebuy.
+            // Wait ~10-25 min for stacked natural buffs (Frenzy + BS, Frenzy + DH, or DH + BS) unless offset 0 is Elder Frenzy or Free Sugar Lump!
+            const rawCps = Game.cookiesPsRawHighest || GameBridge.getCpsRaw() || 0;
+            const isDeepEndgameRun = GameBridge.getPrestige() >= 1e9 && rawCps > 0 && (Game.cookiesEarned || 0) > rawCps * 1e8;
+            const hasStackedNatural = (hasFrenzy && (hasBuildingSpecial || hasDragonHarvest)) || (hasDragonHarvest && hasBuildingSpecial);
+            if (isDeepEndgameRun && !hasStackedNatural) {
+                const curShift = FtHoFPlanner.hasSeasonShift();
+                const off0Cur = forecast[0]?.byShift?.[curShift]?.[0]?.outcome;
+                const off0Opp = forecast[0]?.byShift?.[!curShift]?.[0]?.outcome;
+                const isSpecialImmediate = off0Cur === 'blood frenzy' || off0Cur === 'free sugar lump' ||
+                    ((off0Opp === 'blood frenzy' || off0Opp === 'free sugar lump') && !!FtHoFPlanner.canSeasonShiftForTarget(!curShift));
+                if (!isSpecialImmediate) return false;
+            }
 
             // Check if any cast in our immediate castable window yields a high-value spell
             const curShift = FtHoFPlanner.hasSeasonShift();
@@ -2009,16 +2229,19 @@
             } else if (!hasFrenzy && !hasDragonHarvest && !hasClickFrenzy && !hasDragonflight && magicM > 0 && currentMagic >= magicM - 1) {
                 // First check Spontaneous Edifice if top building < 400 and no combo spell in 0..2
                 if (!Intelligence._trySpontaneousEdifice(grimoire)) {
-                    // Queue Alignment: burn with safe Gambler's Fever Dream (when >= 3 away) or Haggler's Charm until offset 0 is high-value!
+                    // Queue Alignment: burn with deterministic Gambler's Fever Dream (verified live v2.058 0.50 floor + passthrough +1)
+                    // or safe Haggler's Charm until offset 0 is high-value!
                     if (!FtHoFPlanner.isAvailable() || !FtHoFPlanner.isOffset0HighValue(0)) {
                         const nearestHv = FtHoFPlanner.isAvailable() ? FtHoFPlanner.findNearestHighValueOffset(25) : -1;
-                        const canGfd = (nearestHv < 0 || nearestHv >= 3) && grimoire.spells?.["gambler's fever dream"] &&
-                            (!FtHoFPlanner.isAvailable() || FtHoFPlanner.predictSpellSuccess(0, 0.30));
+                        const gfdPred = (nearestHv < 0 || nearestHv >= 2) && grimoire.spells?.["gambler's fever dream"]
+                            ? (FtHoFPlanner.isAvailable() ? FtHoFPlanner.predictGFD(0, { grimoire }) : { isSafeBurn: true, spellKey: 'unknown' })
+                            : { isSafeBurn: false, spellKey: null };
+                        const canGfd = !!gfdPred.isSafeBurn;
                         const burnSpell = canGfd ? "gambler's fever dream" : "haggler's charm";
                         if (GameBridge.castSpell(grimoire, burnSpell)) {
                             if (FtHoFPlanner.isAvailable()) {
                                 const nextInfo = FtHoFPlanner.getNextHighValueSummary(15);
-                                Overlay.log(`Grimoire: Aligned queue (${canGfd ? 'GFD' : 'Haggler'}) · Next: ${nextInfo}`, 'info');
+                                Overlay.log(`Grimoire: Aligned queue (${canGfd ? `GFD->${gfdPred.spellKey || '?'}` : 'Haggler'}) · Next: ${nextInfo}`, 'info');
                             }
                         }
                     }
@@ -2111,10 +2334,20 @@
         executeSell: (buffs = GameBridge.getBuffs()) => {
             const objects = GameBridge.getObjects();
             const cps = GameBridge.getCps();
+            const cookies = GameBridge.getCookies();
+            const combo = ComboManager.getComboState();
             const globalMult = Game.globalCpsMult || 1;
             const boostedIds = GodzamokManager._getBoostedBuildingIds(buffs);
             const elderBattalionId = GameBridge.getDragonAuraId('Elder Battalion', 3);
             const hasElderBattalion = Game.dragonAura === elderBattalionId || Game.dragonAura2 === elderBattalionId;
+
+            const estimateRebuyCost = (obj, toSell) => {
+                const nextPrice = typeof obj.getPrice === 'function' ? obj.getPrice() : (obj.price || 0);
+                if (!Number.isFinite(nextPrice) || nextPrice <= 0) return 0;
+                // Geometric sum from (amount - toSell) back up to amount: exact for Cookie Clicker's 1.15x price curve
+                const geom = nextPrice * (1 - Math.pow(1.15, -toSell)) / 0.15;
+                return Math.min(geom, nextPrice * toSell);
+            };
 
             let totalSold = 0;
             const soldList = [];
@@ -2127,9 +2360,17 @@
                 const contribution = ((obj.storedTotalCps || 0) * globalMult) / (cps || 1);
                 if (obj.name === 'Cursor' && contribution >= 0.01) continue;
 
-                if ((GodzamokManager.sacrificeTargetNames.includes(obj.name) && contribution < 0.05) || contribution < 0.01) {
+                const isCoreTarget = GodzamokManager.sacrificeTargetNames.includes(obj.name);
+                if ((isCoreTarget && contribution < 0.05) || contribution < 0.01) {
                     const toSell = (obj.amount || 0) - 10;
                     if (toSell > 0) {
+                        const estRebuy = estimateRebuyCost(obj, toSell);
+                        // Cost guard: never bankrupt buildings on weak / debuffed combos, and never sell high-tier non-core buildings when rebuy exceeds 50% bank
+                        if (cookies > 0 && estRebuy > 0) {
+                            if (combo.hasSevereCpsDebuff && estRebuy > cookies * 0.05) continue;
+                            if (!combo.isMegaCombo && estRebuy > cookies * 0.25) continue;
+                            if (!isCoreTarget && estRebuy > cookies * 0.5) continue;
+                        }
                         if (GameBridge.sellBuilding(obj.id, toSell)) {
                             soldList.push({ id: obj.id, name: obj.name, amount: toSell });
                             totalSold += toSell;
@@ -2222,29 +2463,41 @@
             let hasClickFrenzy = false;
             let hasDragonflight = false;
             let hasDevastation = false;
+            let hasShortCpsBuff = false;
             let hasAnyCpsBuff = false;
+            let hasSevereCpsDebuff = false;
             let maxClickTimeSec = 0;
 
             for (const i in buffs) {
                 const b = buffs[i];
                 if (!b) continue;
-                if (b.name === 'Frenzy') { hasFrenzy = true; hasAnyCpsBuff = true; }
-                if (b.name === 'Dragon Harvest') { hasDragonHarvest = true; hasAnyCpsBuff = true; }
-                if (b.name === 'Elder frenzy') { hasElderFrenzy = true; hasAnyCpsBuff = true; }
-                if (b.name === 'Click frenzy') {
+                const name = typeof b.name === 'string' ? b.name : '';
+                const isLoan = name.startsWith('Loan ');
+                const isSugarFrenzy = name === 'Sugar frenzy';
+                if (name === 'Frenzy') { hasFrenzy = true; hasShortCpsBuff = true; hasAnyCpsBuff = true; }
+                if (name === 'Dragon Harvest') { hasDragonHarvest = true; hasShortCpsBuff = true; hasAnyCpsBuff = true; }
+                if (name === 'Elder frenzy') { hasElderFrenzy = true; hasShortCpsBuff = true; hasAnyCpsBuff = true; }
+                if (name === 'Click frenzy') {
                     hasClickFrenzy = true;
                     if (Number.isFinite(b.time)) maxClickTimeSec = Math.max(maxClickTimeSec, b.time / fps);
                 }
-                if (b.name === 'Dragonflight') {
+                if (name === 'Dragonflight') {
                     hasDragonflight = true;
                     if (Number.isFinite(b.time)) maxClickTimeSec = Math.max(maxClickTimeSec, b.time / fps);
                 }
-                if (b.name === 'Devastation') hasDevastation = true;
-                if (b.type?.name === 'building buff') { hasBuildingSpecial = true; hasAnyCpsBuff = true; }
-                if (b.name === 'Sugar frenzy' || (typeof b.name === 'string' && b.name.startsWith('Loan ') && !b.name.includes('interest'))) {
+                if (name === 'Devastation') hasDevastation = true;
+                if (b.type?.name === 'building buff') { hasBuildingSpecial = true; hasShortCpsBuff = true; hasAnyCpsBuff = true; }
+                if (isSugarFrenzy || (isLoan && !name.includes('interest'))) {
                     hasAnyCpsBuff = true;
                 }
-                if (Number.isFinite(b.multCpS) && b.multCpS > 1) hasAnyCpsBuff = true;
+                if (name === 'Clot' || name === 'Loan 1 (interest)' || name === 'Loan 2 (interest)' ||
+                    (Number.isFinite(b.multCpS) && b.multCpS > 0 && b.multCpS <= 0.5)) {
+                    hasSevereCpsDebuff = true;
+                }
+                if (Number.isFinite(b.multCpS) && b.multCpS > 1) {
+                    hasAnyCpsBuff = true;
+                    if (!isLoan && !isSugarFrenzy) hasShortCpsBuff = true;
+                }
             }
 
             const hasClickBuff = hasClickFrenzy || hasDragonflight;
@@ -2254,7 +2507,7 @@
             return {
                 hasFrenzy, hasDragonHarvest, hasElderFrenzy, hasBuildingSpecial,
                 hasClickFrenzy, hasDragonflight, hasDevastation, hasClickBuff,
-                hasAnyCpsBuff, hasProductionCombo, isMegaCombo, maxClickTimeSec
+                hasShortCpsBuff, hasAnyCpsBuff, hasSevereCpsDebuff, hasProductionCombo, isMegaCombo, maxClickTimeSec
             };
         },
 
@@ -2263,7 +2516,8 @@
             const cookies = GameBridge.getCookies();
             const cps = GameBridge.getCps();
 
-            // 1. Golden Switch: ON during active combos if affordable (1h CpS); OFF ONLY once all CpS buffs expire
+            // 1. Golden Switch: ON during active combos if affordable (1h CpS); OFF once short-term combo buffs expire
+            //    (Never hold Golden Switch ON for multi-hour/multi-day Loans or 1h Sugar Frenzy, or natural GCs stall for up to 48h!)
             if (state.hasProductionCombo && !GameBridge.isGoldenSwitchOn()) {
                 if (Game.Upgrades?.['Golden switch [off]']?.unlocked && cookies >= cps * 3600) {
                     if (GameBridge.setGoldenSwitch(true)) {
@@ -2271,17 +2525,19 @@
                         Overlay.log('Combo: Golden Switch ON!', 'combo');
                     }
                 }
-            } else if (GameBridge.isGoldenSwitchOn() && !state.hasAnyCpsBuff && !state.hasClickBuff) {
-                if (cookies >= cps * 3600) {
+            } else if (GameBridge.isGoldenSwitchOn() && !state.hasShortCpsBuff && !state.hasClickBuff) {
+                const gsOffPrice = GameBridge.getUpgradePrice('Golden switch [on]') || (cps * 3600);
+                if (cookies >= gsOffPrice) {
                     if (GameBridge.setGoldenSwitch(false)) {
                         ComboManager.managedGoldenSwitch = false;
-                        Overlay.log('Combo: Golden Switch OFF (buffs expired)', 'info');
+                        Overlay.log('Combo: Golden Switch OFF (combo buffs expired)', 'info');
                     }
                 }
             }
 
             // 2. Bank Loans during Mega-Combos (Frenzy + Building Special + Click Frenzy/Dragonflight)
-            if (state.isMegaCombo) {
+            // Never stack new Loans while Loan 1/2 interest (-75%/-90%) or Clot (-50%) is active!
+            if (state.isMegaCombo && !state.hasSevereCpsDebuff) {
                 const market = GameBridge.getStocks();
                 if (market && typeof market.takeLoan === 'function') {
                     const office = market.officeLevel || 0;
@@ -2573,20 +2829,27 @@
                     }
                 }
 
+                // Guard non-empty optional aura swaps so low-bank periods never bleed top building (e.g. You 619 -> 595)
+                const sacPrice = highest && (typeof highest.getPrice === 'function' ? highest.getPrice() : highest.price);
+                const bank = GameBridge.getCookies();
+                const eitherEmpty = !Game.dragonAura || !Game.dragonAura2;
+                const canAffordSwap = eitherEmpty || !(bank > 0 && Number.isFinite(sacPrice) && sacPrice > bank * 0.2);
+
                 // Combo-Hunting Mode: endgame + highest >= 15 + FtHoF queue ready at offset 0 -> #1 CpS aura + Reaper of Fields
                 if (highestAmt >= 15 && FtHoFPlanner.isQueueReady() && DragonManager.isAuraUnlocked(level, AURAS.ReaperOfFields)) {
-                    const topSingle = DragonManager._findBestSingleAura(level, AURAS);
-                    DragonManager._equipPair(topSingle, AURAS.ReaperOfFields, true);
+                    if (canAffordSwap) {
+                        const topSingle = DragonManager._findBestSingleAura(level, AURAS);
+                        DragonManager._equipPair(topSingle, AURAS.ReaperOfFields, true);
+                    }
                     return;
                 }
 
                 // Steady mode: never thrash Dragon's Fortune on passing natural GCs (Dragon's Fortune is swapped in swapForActiveCombo!)
                 const sim = DragonManager._findBestSimulatedPair(level, AURAS, false);
-                const eitherEmpty = !Game.dragonAura || !Game.dragonAura2;
 
                 if (sim && sim.differentiated) {
                     // Use exact simulated CpS with +2% hysteresis (and highest >= 10) for steady swaps
-                    if (eitherEmpty || (highestAmt >= 10 && sim.bestCps > sim.currentCps * 1.02)) {
+                    if (eitherEmpty || (canAffordSwap && highestAmt >= 10 && sim.bestCps > sim.currentCps * 1.02)) {
                         DragonManager._equipPair(sim.a0, sim.a1, true);
                     }
                     return;
@@ -2787,14 +3050,18 @@
 
         _isPlantUnlocked: (garden, key) => !!garden.plants?.[key]?.unlocked,
 
-        // Buff-safe planting: seeds costing >= 15m CpS cost 7x-700x more during Frenzies/Loans; wait until unbuffed or Clot!
+        // Buff-safe planting: seeds costing >= 15m CpS cost 7x-700x more during Frenzies/Building Specials;
+        // Cursed finger drops Game.cookiesPs to 0 (verified minigameGarden.js L1100: M.getCost = costM floor, practically FREE!).
+        // Allow planting during modest long-lived Loans (+20% to +100%) so breeding never stalls for 48h!
         isExpensiveToPlant: (plantData) => {
             if (!plantData) return false;
+            if (GameBridge.hasBuff('Cursed finger')) return false;
             const costMin = Number.isFinite(plantData.cost) ? plantData.cost : 0;
             if (costMin < 15) return false;
             const cps = GameBridge.getCps();
+            if (cps <= 0) return false;
             const raw = GameBridge.getCpsRaw();
-            return raw > 0 && cps > raw * 1.1;
+            return raw > 0 && cps > raw * 2.5;
         },
 
         _chooseNextRecipe: (garden, level, comboOnly = false) => {
@@ -2926,6 +3193,12 @@
             return plan;
         },
 
+        shouldRepeatSacrifice: () => {
+            if (Settings.gardenMode === 'lumps') return true;
+            if (!Settings.completionMode || !Settings.lumpSacrifice || Settings.gardenMode !== 'auto') return false;
+            return AscensionManager.hasAllHeavenlyUpgrades() && LumpManager.needsLevel10Buildings();
+        },
+
         tick: () => {
             const garden = GameBridge.getGarden();
             if (!garden || !Array.isArray(garden.plot) || garden.plot.length === 0) return;
@@ -2933,8 +3206,9 @@
             const combo = ComboManager.getComboState();
             const isClickBurst = combo.hasClickFrenzy || combo.hasDragonflight || combo.hasElderFrenzy;
 
-            // Scan plot first for cheapcap, locked mutations, and growing JQB
+            // Scan plot first for cheapcap, nursetulip, locked mutations, and growing JQB
             let hasCheapcap = false;
+            let hasNursetulip = false;
             const jqbPositions = [];
             for (let y = 0; y < garden.plot.length; y++) {
                 for (let x = 0; x < garden.plot[y].length; x++) {
@@ -2943,14 +3217,15 @@
                     const plantData = garden.plantsById?.[tile[0] - 1];
                     if (!plantData) continue;
                     if (plantData.key === 'cheapcap' || plantData.id === 26) hasCheapcap = true;
+                    if (plantData.key === 'nursetulip' || plantData.id === 16) hasNursetulip = true;
                     if (plantData.key === 'queenbeetLump' || plantData.id === 21) {
                         jqbPositions.push({ x, y, age: tile[1] || 0, mature: plantData.mature || 85, plantData });
                     }
                 }
             }
 
-            // 1. Instant Auto-Freeze during Click Combos (erases Nursetulip -48.76% CpS penalty, protects Cheapcap!)
-            if (isClickBurst && !hasCheapcap) {
+            // 1. Instant Auto-Freeze during Click Combos ONLY when Nursetulip is planted (erases -CpS penalty without disabling Baker's Wheat/Whiskerbloom!), and ALWAYS unfreeze stale frozen plots outside click bursts!
+            if (isClickBurst && hasNursetulip && !hasCheapcap) {
                 if (!garden.freeze) {
                     if (GameBridge.setGardenFreeze(garden, true)) {
                         GardenManager.managedFreeze = true;
@@ -2961,22 +3236,29 @@
                     GardenManager.currentMode = 'Frozen';
                 }
                 return;
-            } else if (GardenManager.managedFreeze && garden.freeze) {
+            } else if (garden.freeze) {
+                const wasManaged = GardenManager.managedFreeze;
                 GameBridge.setGardenFreeze(garden, false);
                 GardenManager.managedFreeze = false;
-                Overlay.log('Garden: Unfroze plot after click burst', 'info');
+                Overlay.log(wasManaged ? 'Garden: Unfroze plot after click burst' : 'Garden: Unfroze stale frozen plot!', 'info');
             }
 
-            // 2. Auto-Sacrifice ONCE for +10 Sugar Lumps + 'Seedless to nay' (+4% Milk, -5% mature/cost)
+            // 2. Auto-Sacrifice at 34/34 seeds: ONCE for 'Seedless to nay', and repeatedly (+10 lumps/cycle) when Repeat Lump Sacrifice is active!
             const plantsTotal = garden.plantsN || 0;
             const plantsUnlocked = garden.plantsUnlockedN || 0;
+            const repeatSacrifice = GardenManager.shouldRepeatSacrifice();
             if (plantsTotal >= 34 && plantsUnlocked >= plantsTotal &&
-                !Game.HasAchiev?.('Seedless to nay') &&
-                !combo.hasAnyCpsBuff && !combo.hasClickBuff &&
+                (!Game.HasAchiev?.('Seedless to nay') || repeatSacrifice) &&
+                !combo.hasShortCpsBuff && !combo.hasClickBuff &&
                 typeof garden.convert === 'function') {
                 garden.convert();
                 GardenManager.currentMode = 'Sacrificed';
-                Overlay.log('Garden: Sacrificed 34/34 seeds for +10 lumps & Seedless to nay!', 'combo');
+                Overlay.log(
+                    repeatSacrifice && Game.HasAchiev?.('Seedless to nay')
+                        ? 'Garden: Repeat-sacrificed 34/34 seeds for +10 Sugar Lumps!'
+                        : 'Garden: Sacrificed 34/34 seeds for +10 lumps & Seedless to nay!',
+                    'combo'
+                );
                 return;
             }
 
@@ -3033,7 +3315,7 @@
                 }
             }
 
-            // 4. Determine active Garden Mode (respects Settings.gardenMode: 'auto' | 'breed' | 'combo' | 'whiskerbloom')
+            // 4. Determine active Garden Mode (respects Settings.gardenMode: 'auto' | 'breed' | 'combo' | 'whiskerbloom' | 'lumps')
             if (Settings.gardenMode === 'whiskerbloom') {
                 GardenManager._tickPassive(garden);
                 return;
@@ -3042,7 +3324,7 @@
                 GardenManager._tickComboGarden(garden, level, bounds);
                 return;
             }
-            const forceBreed = Settings.gardenMode === 'breed';
+            const forceBreed = Settings.gardenMode === 'breed' || repeatSacrifice;
             const nextRecipe = (hasLockedSeed && (forceBreed || !(hasSacrificed && hasComboSeeds)))
                 ? GardenManager._chooseNextRecipe(garden, level, !forceBreed && hasSacrificed)
                 : null;
@@ -3340,6 +3622,45 @@
 
             const overhead = 1 + 0.2 * Math.pow(0.95, market.brokers || 0);
 
+            // Completion Sweep: buy 500 (or 100) of every active stock simultaneously for 'No nobility in poverty' & 'Rookie numbers' when <= 5% bank!
+            // Never dip M.profit while close to Liquid/Gaseous assets (wait until Liquid assets is unlocked or profit < $2M)!
+            if (Settings.completionMode && !AscensionManager.getStockAscensionHold() &&
+                typeof Game.HasAchiev === 'function' &&
+                (!Game.HasAchiev('No nobility in poverty') || !Game.HasAchiev('Rookie numbers'))) {
+                const activeGoods = market.goodsById.filter(g => g && g.active !== false);
+                if (activeGoods.length > 0) {
+                    const need500 = !Game.HasAchiev('No nobility in poverty') &&
+                        activeGoods.every(g => (market.getGoodMaxStock?.(g) ?? 0) >= 500);
+                    const need100 = !need500 && !Game.HasAchiev('Rookie numbers') &&
+                        activeGoods.every(g => (market.getGoodMaxStock?.(g) ?? 0) >= 100);
+                    const targetQty = need500 ? 500 : (need100 ? 100 : 0);
+
+                    if (targetQty > 0) {
+                        let totalCost = 0;
+                        let blocked = false;
+                        const toBuy = [];
+                        for (const g of activeGoods) {
+                            const deficit = targetQty - (g.stock || 0);
+                            if (deficit <= 0) continue;
+                            if (g.last === 2) { blocked = true; break; }
+                            totalCost += deficit * g.val * dollarCookies * overhead;
+                            toBuy.push({ good: g, qty: deficit });
+                        }
+                        if (!blocked && toBuy.length > 0 && totalCost <= GameBridge.getCookies() * 0.05) {
+                            let boughtGoods = 0;
+                            for (const item of toBuy) {
+                                market.buyGood?.(item.good.id, item.qty);
+                                boughtGoods++;
+                            }
+                            if (boughtGoods > 0) {
+                                Overlay.log(`Stocks: Bought ${targetQty} of all goods for Stock Market achievement!`, 'combo');
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
             market.goodsById.forEach(good => {
                 if (!good || good.active === false) return;
                 const price = good.val;
@@ -3456,6 +3777,8 @@
             const mother = pantheon.gods.mother;
             const ruin = pantheon.gods.ruin;
             const labor = pantheon.gods.labor;
+            const ages = pantheon.gods.ages;
+            const order = pantheon.gods.order;
 
             // Clear stale mid-combo flag if Mokalsium is no longer in Diamond
             if (PantheonManager.swappedToMokalsiumForCombo && (!mother || pantheon.slot?.[0] !== mother.id)) {
@@ -3485,13 +3808,43 @@
                 if (PantheonManager.maybeSwapMokalsiumForCombo()) return;
             }
 
-            const wanted = [ruin, mother, labor];
+            // Verified live v2.058 (minigamePantheon.js L39-52 & L107-119):
+            // Slot 3 (Jade) idle optimizer:
+            // - Rigidel ('order'): ripens Sugar Lumps 20m sooner in Jade whenever BuildingsOwned % 10 === 0 & lump near ripe
+            // - Cyclius ('ages'): up to +15% free CpS in Jade (24h UTC sine wave) when positive, swapping back before negative!
+            let jadeSpirit = labor;
+            const swaps = pantheon.swaps || 0;
+            const isIdle = !combo.hasClickBuff && !combo.hasDevastation && !combo.isMegaCombo;
+            const lumpState = GameBridge.getLumpState();
+            const bldgsOwned = Number.isFinite(Game.BuildingsOwned) ? Game.BuildingsOwned : 0;
+
+            if (isIdle && order && bldgsOwned > 0 && bldgsOwned % 10 === 0 &&
+                lumpState && !lumpState.isRipe && lumpState.msToRipe > 0 && lumpState.msToRipe <= 90 * 60 * 1000 &&
+                (pantheon.slot?.[2] === order.id || swaps >= 2)) {
+                jadeSpirit = order;
+            } else if (isIdle && ages) {
+                const cycliusJadeBonus = PantheonManager.getCycliusBonus(2);
+                const currentlyCyclius = pantheon.slot?.[2] === ages.id;
+                if (currentlyCyclius && cycliusJadeBonus > 0.015) {
+                    jadeSpirit = ages; // Keep Cyclius until right before it turns negative
+                } else if (!currentlyCyclius && cycliusJadeBonus >= 0.05 && swaps >= 2) {
+                    jadeSpirit = ages; // Slot Cyclius for +5% to +15% free CpS
+                }
+            }
+
+            const wanted = [ruin, mother, jadeSpirit];
             const slot = wanted.findIndex((god, index) => god && pantheon.slot?.[index] !== god.id);
             if (slot === -1) return;
 
             if (PantheonManager._slotGod(pantheon, wanted[slot], slot)) {
                 Overlay.log(`Pantheon: Slotted ${wanted[slot].name || 'Spirit'} (slot ${slot + 1})`, 'info');
             }
+        },
+
+        // Verified live v2.058 (minigamePantheon.js L46-48): Diamond=3h, Ruby=12h, Jade=24h UTC sine wave (+/-15% CpS)
+        getCycliusBonus: (slotIndex = 2, nowMs = Date.now()) => {
+            const hours = slotIndex === 0 ? 3 : (slotIndex === 1 ? 12 : 24);
+            return 0.15 * Math.sin((nowMs / 1000 / (60 * 60 * hours)) * Math.PI * 2);
         },
 
         getSummary: () => {
@@ -3506,19 +3859,74 @@
     };
 
     const LumpManager = {
+        needsLevel10Buildings: () => {
+            const objects = GameBridge.getObjects();
+            if (objects.length < 10) return false;
+            return objects.some(b => b && typeof b.level === 'number' && b.level < 10);
+        },
+
+        _maybeEquipDragonsCurveForHarvest: () => {
+            if (!Settings.completionMode) return false;
+            const combo = ComboManager.getComboState();
+            if (combo.hasProductionCombo || combo.isMegaCombo || combo.hasClickBuff || combo.hasElderFrenzy) return false;
+            const needsSpecialLump = typeof Game.HasAchiev === 'function' && (
+                !Game.HasAchiev('Sugar sugar') ||
+                !Game.HasAchiev('All-natural cane sugar') ||
+                !Game.HasAchiev('Sweetmeats') ||
+                !Game.HasAchiev("Year's worth of cavities")
+            );
+            if (!needsSpecialLump && !LumpManager.needsLevel10Buildings()) return false;
+
+            // Verified live v2.058 (main.js L4764): elderWrath > 0 adds Meaty lumps (0.1 * elderWrath) which dilute
+            // Caramelized/Golden/Bifurcated odds. Once Sweetmeats is already won, pledge cheaply before harvest!
+            if (typeof Game.HasAchiev === 'function' && Game.HasAchiev('Sweetmeats') && (Game.elderWrath || 0) > 0) {
+                const pledgePrice = GameBridge.getUpgradePrice('Elder Pledge');
+                if (pledgePrice > 0 && pledgePrice <= GameBridge.getCookies() * 0.01) {
+                    GameBridge.buyUpgrade('Elder Pledge');
+                }
+            }
+
+            const level = GameBridge.getDragonLevel();
+            const maxLevel = GameBridge.getDragonMaxLevel();
+            const AURAS = DragonManager.resolveAuras();
+            if (!DragonManager.isAuraUnlocked(level, AURAS.DragonsCurve)) return false;
+            if (Game.dragonAura === AURAS.DragonsCurve || Game.dragonAura2 === AURAS.DragonsCurve) return false;
+
+            const highest = GameBridge.getHighestOwnedBuilding();
+            if (!highest || (highest.amount || 0) < 10) return false;
+            const price1 = typeof highest.getPrice === 'function' ? highest.getPrice() : (highest.price || Infinity);
+            if (!Number.isFinite(price1) || price1 > GameBridge.getCookies() * 0.01) return false;
+
+            if (level >= maxLevel && DragonManager.isAuraUnlocked(level, AURAS.RealityBending)) {
+                return DragonManager._equipPair(AURAS.DragonsCurve, AURAS.RealityBending, true);
+            }
+            return GameBridge.setDragonAura(0, AURAS.DragonsCurve);
+        },
+
         tick: () => {
-            // 0. Ripe & Caramelized Sugar Lump Auto-Harvesting (saves ~1h per lump!)
+            // 0. Ripe & Caramelized Sugar Lump Auto-Harvesting (+ Hand-picked & Dragon's Curve harvest swap)
             const lumpState = GameBridge.getLumpState();
+            if (lumpState && !lumpState.isRipe && lumpState.isMature &&
+                Settings.completionMode && lumpState.type === 0 &&
+                typeof Game.HasAchiev === 'function' && !Game.HasAchiev('Hand-picked')) {
+                LumpManager._maybeEquipDragonsCurveForHarvest();
+                if (GameBridge.harvestMatureLump()) {
+                    Overlay.log('Lumps: Attempted mature harvest for Hand-picked achievement!', 'combo');
+                    return;
+                }
+            }
             if (lumpState && lumpState.isRipe) {
                 if (lumpState.type === 4) {
                     // Caramelized Lump resets 15m lumpRefill cooldown: hold until <2m from overripe if refill is already ready!
                     const refillReady = typeof Game.canRefillLump === 'function' ? !!Game.canRefillLump() : true;
                     if (!refillReady || lumpState.msToOverripe <= 120_000) {
+                        LumpManager._maybeEquipDragonsCurveForHarvest();
                         if (GameBridge.harvestRipeLump()) {
                             Overlay.log('Lumps: Harvested ripe Caramelized lump (refill reset)!', 'combo');
                         }
                     }
                 } else {
+                    LumpManager._maybeEquipDragonsCurveForHarvest();
                     if (GameBridge.harvestRipeLump()) {
                         Overlay.log(`Lumps: Harvested ripe ${lumpState.typeName} lump!`, 'info');
                     }
@@ -3597,6 +4005,15 @@
                 const cost = lowestBuilding.level + 1;
                 if (spendable >= cost && GameBridge.levelUp(lowestBuilding.id)) {
                     Overlay.log(`Lumps: Leveled ${lowestBuilding.name} to Lv.${lowestBuilding.level}`, 'info');
+                }
+                return;
+            }
+
+            // 8. Verified live v2.058 (main.js L4952): Luminous gloves scales Aura gloves (+5% click/lv) up to Cursor Lv.20!
+            if (cursor && (cursor.level || 0) < 20 && Game.Has?.('Aura gloves') && Game.Has?.('Luminous gloves')) {
+                const cost = (cursor.level || 0) + 1;
+                if (spendable >= cost && GameBridge.levelUp(cursor.id)) {
+                    Overlay.log(`Lumps: Leveled Cursor to Lv.${cursor.level} (Luminous gloves +5% click!)`, 'combo');
                 }
             }
         }
@@ -3757,6 +4174,14 @@
                 const revoke = Game.Upgrades?.['Revoke Elder Covenant'];
                 if (revoke && revoke.unlocked && !revoke.bought) {
                     GameBridge.buyUpgrade('Revoke Elder Covenant', true);
+                }
+            }
+
+            // Sweetmeats Completion Window: skip renewing Elder Pledge ONLY during the final 65m before a lump ripens so elderWrath=3 rolls a Meaty lump!
+            if (Settings.completionMode && typeof Game.HasAchiev === 'function' && !Game.HasAchiev('Sweetmeats')) {
+                const lumpState = GameBridge.getLumpState();
+                if (lumpState && lumpState.type !== 3 && lumpState.msToRipe <= 65 * 60 * 1000) {
+                    return;
                 }
             }
 
@@ -3984,6 +4409,39 @@
                 if (u && u.pool === 'prestige' && !u.bought) remaining++;
             }
             return remaining;
+        },
+
+        hasAllHeavenlyUpgrades: () => {
+            const allUpgrades = Array.isArray(Game.UpgradesById) && Game.UpgradesById.length > 0
+                ? Game.UpgradesById
+                : Object.values(Game.Upgrades || {});
+            let prestigeTotal = 0;
+            let remaining = 0;
+            for (const u of allUpgrades) {
+                if (u && u.pool === 'prestige') {
+                    prestigeTotal++;
+                    if (!u.bought) remaining++;
+                }
+            }
+            return prestigeTotal > 0 && remaining === 0;
+        },
+
+        getStockAscensionHold: () => {
+            if (!Settings.completionMode || Settings.endlessCycle) return null;
+            const market = GameBridge.getStocks();
+            if (!market || !Number.isFinite(market.profit) || market.profit < 2_000_000) return null;
+            const hasAchiev = typeof Game.HasAchiev === 'function';
+            if (Settings.gaseousGoal && (!hasAchiev || !Game.HasAchiev('Gaseous assets'))) {
+                if (market.profit < 31_536_000) {
+                    return { profit: market.profit, targetProfit: 31_536_000, label: 'Gaseous' };
+                }
+            }
+            if (!hasAchiev || !Game.HasAchiev('Liquid assets')) {
+                if (market.profit < 10_000_000) {
+                    return { profit: market.profit, targetProfit: 10_000_000, label: 'Liquid' };
+                }
+            }
+            return null;
         },
 
         getTargetHC: () => {
@@ -4234,12 +4692,22 @@
             const effectiveTarget = (currentPrestige === 0 && runElapsedMs > 4 * 3600 * 1000) ? 365 : targetHC;
 
             if (pendingHC >= effectiveTarget && effectiveTarget > 0) {
+                const stockHold = AscensionManager.getStockAscensionHold();
+                if (stockHold) {
+                    if (!AscensionManager._loggedStockHold) {
+                        AscensionManager._loggedStockHold = true;
+                        Overlay.log(`Ascension: Holding for ${stockHold.label} assets ($${Format.cookies(stockHold.profit)} / $${Format.cookies(stockHold.targetProfit)})!`, 'info');
+                    }
+                    return;
+                }
+                AscensionManager._loggedStockHold = false;
                 if (!Settings.endlessCycle && AscensionManager.shouldWaitForLucky7s(currentPrestige, pendingHC, effectiveTarget)) {
                     return;
                 }
                 AscensionManager.performPreAscensionCashOut();
                 Overlay.log(`Ascension: Ascending with +${Format.cookies(pendingHC)} HC (target ${Format.cookies(effectiveTarget)})!`, 'combo');
             } else {
+                AscensionManager._loggedStockHold = false;
                 AscensionManager._luckyWaitStart = 0;
                 AscensionManager.pauseClickForLucky7s = false;
             }
@@ -4765,7 +5233,7 @@
                     <div class="bot-brand">
                         <span id="bot-status-dot" class="bot-dot"></span>
                         <span class="bot-title">Omniscient Bot</span>
-                        <span class="bot-badge">v9.0</span>
+                        <span class="bot-badge">v9.1</span>
                         <span id="bot-phase-badge" class="bot-phase-badge">Grandmaster</span>
                     </div>
                     <div class="bot-header-actions">
@@ -4847,11 +5315,16 @@
                             <div class="bot-mod-item"><div class="bot-label">Stocks</div><div id="mod-stocks" class="bot-stat-val">—</div></div>
                             <div class="bot-mod-item"><div class="bot-label">Next Lump</div><div id="mod-lump" class="bot-stat-val">—</div></div>
                             <div class="bot-mod-item"><div class="bot-label">Best Combo</div><div id="mod-best-combo" class="bot-stat-val">—</div></div>
+                            <div class="bot-mod-item" style="grid-column:span 2;"><div class="bot-label">Completion</div><div id="mod-completion" class="bot-stat-val">—</div></div>
                         </div>
                         <div class="bot-mod-actions tri">
                             <button id="bot-orbs-btn" class="bot-btn" title="Toggle Dragon Orbs natural Golden Cookie spawning">Orbs: ON</button>
-                            <button id="bot-garden-btn" class="bot-btn" title="Cycle Garden Strategy: Auto / Breed / Combo / Whiskerbloom">Gdn: Auto</button>
+                            <button id="bot-garden-btn" class="bot-btn" title="Cycle Garden Strategy: Auto / Breed / Combo / Whiskerbloom / Lumps">Gdn: Auto</button>
                             <button id="bot-endless-btn" class="bot-btn" title="Opt-in Endless Cycle (+1 HC rapid ascension farming)">Endless: OFF</button>
+                        </div>
+                        <div class="bot-mod-actions">
+                            <button id="bot-complete-btn" class="bot-btn" title="Toggle 100% Completion automation (Stock guard, 500-stock sweep, Lump Garden, specialty achievements)">Complete: ON</button>
+                            <button id="bot-gaseous-btn" class="bot-btn" title="Hold Auto-Ascend up to $31.54M for Gaseous assets shadow achievement">Gaseous: OFF</button>
                         </div>
                         <div class="bot-mod-actions">
                             <button id="bot-perf-btn" class="bot-btn" title="Toggle Cookie Clicker performance prefs (particles, fancy, filters, etc.)">Perf: OFF</button>
@@ -4923,7 +5396,7 @@
 
             const gdnBtn = document.getElementById?.('bot-garden-btn');
             if (gdnBtn) {
-                const modes = ['auto', 'breed', 'combo', 'whiskerbloom'];
+                const modes = ['auto', 'breed', 'combo', 'whiskerbloom', 'lumps'];
                 gdnBtn.onclick = () => {
                     const idx = modes.indexOf(Settings.gardenMode);
                     Settings.gardenMode = modes[(idx + 1) % modes.length];
@@ -4940,6 +5413,26 @@
                     Settings.save();
                     Overlay.updateStatusUI();
                     Overlay.log(`Endless Cycle Mode: ${Settings.endlessCycle ? 'ON (+1 HC farming)' : 'OFF'}`, Settings.endlessCycle ? 'combo' : 'info');
+                };
+            }
+
+            const completeBtn = document.getElementById?.('bot-complete-btn');
+            if (completeBtn) {
+                completeBtn.onclick = () => {
+                    Settings.completionMode = !Settings.completionMode;
+                    Settings.save();
+                    Overlay.updateStatusUI();
+                    Overlay.log(`Completion Mode: ${Settings.completionMode ? 'ON' : 'OFF'}`, Settings.completionMode ? 'combo' : 'info');
+                };
+            }
+
+            const gaseousBtn = document.getElementById?.('bot-gaseous-btn');
+            if (gaseousBtn) {
+                gaseousBtn.onclick = () => {
+                    Settings.gaseousGoal = !Settings.gaseousGoal;
+                    Settings.save();
+                    Overlay.updateStatusUI();
+                    Overlay.log(`Gaseous Assets Hold ($31.54M): ${Settings.gaseousGoal ? 'ON' : 'OFF'}`, Settings.gaseousGoal ? 'combo' : 'info');
                 };
             }
 
@@ -5065,7 +5558,7 @@
 
             const gdnBtn = document.getElementById?.('bot-garden-btn');
             if (gdnBtn) {
-                const gdnLabels = { auto: 'Auto', breed: 'Breed', combo: 'Combo', whiskerbloom: 'Whisk' };
+                const gdnLabels = { auto: 'Auto', breed: 'Breed', combo: 'Combo', whiskerbloom: 'Whisk', lumps: 'Lumps' };
                 gdnBtn.innerText = `Gdn: ${gdnLabels[Settings.gardenMode] || 'Auto'}`;
             }
 
@@ -5073,6 +5566,18 @@
             if (endlessBtn) {
                 endlessBtn.innerText = Settings.endlessCycle ? 'Endless: ON' : 'Endless: OFF';
                 endlessBtn.classList?.toggle?.('perf-on', Settings.endlessCycle);
+            }
+
+            const completeBtn = document.getElementById?.('bot-complete-btn');
+            if (completeBtn) {
+                completeBtn.innerText = Settings.completionMode ? 'Complete: ON' : 'Complete: OFF';
+                completeBtn.classList?.toggle?.('perf-on', Settings.completionMode);
+            }
+
+            const gaseousBtn = document.getElementById?.('bot-gaseous-btn');
+            if (gaseousBtn) {
+                gaseousBtn.innerText = Settings.gaseousGoal ? 'Gaseous: ON' : 'Gaseous: OFF';
+                gaseousBtn.classList?.toggle?.('perf-on', Settings.gaseousGoal);
             }
 
             const bootBar = document.getElementById?.('bot-bootstrap-bar');
@@ -5127,9 +5632,14 @@
 
             // Ascension progress bar
             const asc = AscensionManager.getProgress();
+            const stockHold = AscensionManager.getStockAscensionHold();
             const ascMeta = document.getElementById?.('stat-ascend-meta');
             const ascFill = document.getElementById?.('bot-ascend-fill');
-            if (ascMeta) ascMeta.innerText = `Ascend: ${Format.cookies(asc.pendingHC)} / ${Format.cookies(asc.targetHC)} HC`;
+            if (ascMeta) {
+                ascMeta.innerText = (stockHold && asc.pendingHC >= asc.targetHC)
+                    ? `Hold ${stockHold.label}: $${Format.cookies(stockHold.profit)} / $${Format.cookies(stockHold.targetProfit)}`
+                    : `Ascend: ${Format.cookies(asc.pendingHC)} / ${Format.cookies(asc.targetHC)} HC`;
+            }
             if (ascFill?.style) ascFill.style.width = `${asc.pct.toFixed(1)}%`;
 
             // Combo / Phase badge (shows live multiplier during bursts!)
@@ -5211,7 +5721,10 @@
             setMod('mod-pantheon', PantheonManager.getSummary());
 
             if (market) {
-                setMod('mod-stocks', `Off Lv.${market.officeLevel || 0} · ${market.brokers || 0}B`);
+                const profitStr = Number.isFinite(market.profit) && market.profit > 0
+                    ? ` · $${Format.cookies(market.profit)}`
+                    : ` · ${market.brokers || 0}B`;
+                setMod('mod-stocks', `Lv.${market.officeLevel || 0}${profitStr}`);
             } else {
                 setMod('mod-stocks', 'Locked');
             }
@@ -5223,6 +5736,13 @@
                 setMod('mod-lump', `${GameBridge.getLumps()} stored`);
             }
             setMod('mod-best-combo', `×${Format.cookies(ComboManager.bestMultiplier)}`);
+
+            const comp = AchievementBooster.getCompletionSummary();
+            if (comp.normalTotal > 0) {
+                setMod('mod-completion', `${comp.normalOwned}/${comp.normalTotal} Normal (${comp.shadowOwned} Shad) · ${comp.focus}`);
+            } else {
+                setMod('mod-completion', comp.focus);
+            }
 
             Overlay.updateStatusUI();
         }
@@ -5316,6 +5836,7 @@
                 for (const s of shimmers) {
                     if (!s) continue;
                     if (Intelligence.isHeldOrJunkFtHoFShimmer(s)) continue;
+                    if (AchievementBooster.shouldHoldForFourLeafCookie(s, shimmers)) continue;
                     if (AchievementBooster.shouldHoldForFadingLuck(s, shimmers)) continue;
                     // Protect active Click Frenzy (>5s left) from Dragonflight's 80% CF-kill roll on natural GCs (still pop reindeer & storm drops!)
                     if (hasDragonflightRisk && s.type === 'golden' && !s.noCount && (!Number.isFinite(s.life) || s.life > 2 * fps)) {

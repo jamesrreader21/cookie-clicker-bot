@@ -194,12 +194,12 @@ test('the desktop manifest targets Electron >= 45', () => {
 });
 
 
-test('desktop package.json version matches userscript @version 9.0.0', () => {
+test('desktop package.json version matches userscript @version 9.2.0', () => {
     const manifest = require('../package.json');
     const match = botCode.match(/\/\/\s*@version\s+([^\s]+)/);
     assert.ok(match, 'bot.user.js should declare @version');
     assert.equal(manifest.version, match[1]);
-    assert.equal(manifest.version, '9.0.0');
+    assert.equal(manifest.version, '9.2.0');
 });
 
 test('desktop BrowserWindow disables backgroundThrottling to prevent 1Hz background throttling', async t => {

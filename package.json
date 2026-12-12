@@ -1,6 +1,6 @@
 {
     "name": "cookie-clicker-omniscient-bot",
-    "version": "9.0.0",
+    "version": "9.2.0",
     "description": "Desktop Application wrapper and UserScript for Cookie Clicker Omniscient Bot",
     "main": "electron-main.js",
     "scripts": {

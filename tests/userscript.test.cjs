@@ -1102,7 +1102,7 @@ test('GodzamokManager executes single-pass sell protecting Wizard Tower, active 
     assert.equal(farm.amount, 100);
 });
 
-test('ComboManager toggles Golden Switch ON during combo and OFF only after all CpS buffs expire', () => {
+test('ComboManager toggles Golden Switch ON during combo and OFF once short-term combo buffs expire (never stalled by multi-hour Loans or Sugar Frenzy)', () => {
     const gsOff = upgrade(331, 'Golden switch [off]', {
         basePrice: 36_000,
         unlocked: 1,
@@ -1139,18 +1139,22 @@ test('ComboManager toggles Golden Switch ON during combo and OFF only after all 
     bot.tick(1000);
     assert.equal(gsOff.bought, 1);
 
-    // Click frenzy expires, Frenzy (CpS buff) STILL active -> keeps Golden Switch ON
+    // Click frenzy expires, Frenzy (short CpS buff) STILL active -> keeps Golden Switch ON
     bot.game.buffs = { f: { name: 'Frenzy' } };
     bot.tick(1000);
     assert.equal(gsOff.bought, 1);
 
-    // Loan 1 CpS buff active -> still keeps Golden Switch ON
-    bot.game.buffs = { l: { name: 'Loan 1', multCpS: 1.5 } };
+    // Multi-hour Loan 3 (+20% for 48h) alone -> MUST turn Golden Switch OFF so natural GCs & combos resume!
+    bot.game.buffs = { l: { name: 'Loan 3', multCpS: 1.2 } };
+    bot.tick(1000);
+    assert.equal(gsOff.bought, 0);
+
+    // Re-activate during another combo, then verify Loan 1 and Sugar frenzy also allow Golden Switch OFF
+    bot.game.buffs = { f: { name: 'Frenzy' }, cf: { name: 'Click frenzy' } };
     bot.tick(1000);
     assert.equal(gsOff.bought, 1);
 
-    // All CpS & click buffs expire -> turns Golden Switch OFF
-    bot.game.buffs = {};
+    bot.game.buffs = { l1: { name: 'Loan 1', multCpS: 1.5 }, sf: { name: 'Sugar frenzy', multCpS: 3 } };
     bot.tick(1000);
     assert.equal(gsOff.bought, 0);
 });
@@ -3188,17 +3192,14 @@ test('Grimoire speedrun spells: Diminish Ineptitude rescue & blood frenzy flip, 
     bot.tick(1000);
     assert.ok(castSpells.includes('conjure baked goods'));
 
-    // 5. Gambler's Fever Dream fires when nearest HV >= 3 and 2x GFD fail check passes
+    // 5. Gambler's Fever Dream fires when nearest HV >= 2 and deterministic v2.058 GFD prediction (0.50 floor) is safe
     castSpells.length = 0;
     bot.game.buffs = {};
     topBldg.amount = 400; // Skip Spontaneous Edifice
-    while (FtHoFPlanner.findNearestHighValueOffset(25) >= 0 && FtHoFPlanner.findNearestHighValueOffset(25) < 3) {
-        grimoire.spellsCastTotal++;
-    }
-    while (!FtHoFPlanner.predictSpellSuccess(0, 0.30) || (FtHoFPlanner.findNearestHighValueOffset(25) >= 0 && FtHoFPlanner.findNearestHighValueOffset(25) < 3)) {
-        grimoire.spellsCastTotal++;
-    }
     grimoire.magic = 100;
+    for (let guard = 0; guard < 500 && (!FtHoFPlanner.predictGFD(0, { grimoire }).isSafeBurn || (FtHoFPlanner.findNearestHighValueOffset(25) >= 0 && FtHoFPlanner.findNearestHighValueOffset(25) < 2)); guard++) {
+        grimoire.spellsCastTotal++;
+    }
     bot.tick(1000);
     assert.ok(castSpells.includes("gambler's fever dream"));
 });
@@ -3308,9 +3309,10 @@ test('GardenManager blocks expensive CpS-scaled planting during 7x Frenzy and su
     bot.tick(1000);
     assert.equal(plantCalls, 0); // Blocked by buff-safe guard!
 
-    // Once Frenzy ends (or Clot active) -> plants Whiskerbloom immediately!
-    bot.game.buffs = {};
-    bot.game.cookiesPs = 100;
+    // Once Frenzy ends (even if 48h Loan 3 +20% CpS is still active) -> plants Whiskerbloom immediately!
+    bot.game.buffs = { l3: { name: 'Loan 3', multCpS: 1.2 } };
+    bot.game.cookiesPs = 120;
+    assert.equal(GardenManager.isExpensiveToPlant(garden.plants.whiskerbloom), false);
     bot.tick(1000);
     assert.ok(plantCalls > 0);
 });
@@ -3386,4 +3388,517 @@ test('Overlay v9.0 displays live multiplier badge, FtHoF Queue Strip, Best Combo
     bot.clickNode('bot-orbs-btn');
     assert.equal(Settings.dragonOrbs, false);
     assert.equal(bot.nodes.get('bot-orbs-btn').innerText, 'Orbs: OFF');
+});
+
+test('GardenManager auto-unfreezes stale frozen gardens across reloads and only freezes click bursts when Nursetulip is planted', () => {
+    const PLANT_KEYS = [
+        'bakerWheat', 'thumbcorn', 'cronerice', 'gildmillet', 'clover', 'goldenClover',
+        'shimmerlily', 'elderwort', 'bakeberry', 'chocoroot', 'whiteChocoroot',
+        'whiteMildew', 'brownMold', 'meddleweed', 'whiskerbloom', 'chimerose',
+        'nursetulip', 'drowsyfern', 'wardlichen', 'keenmoss', 'queenbeet',
+        'queenbeetLump', 'duketater', 'crumbspore', 'doughshroom', 'glovemorel',
+        'cheapcap', 'foolBolete', 'wrinklegill', 'greenRot', 'shriekbulb',
+        'tidygrass', 'everdaisy', 'ichorpuff'
+    ];
+    const plants = {};
+    const plantsById = [];
+    PLANT_KEYS.forEach((key, id) => {
+        const p = { id, key, name: key, mature: 50, unlocked: key === 'bakerWheat' || key === 'nursetulip' };
+        plants[key] = p;
+        plantsById[id] = p;
+    });
+    const plot = Array.from({ length: 6 }, () => Array.from({ length: 6 }, () => [0, 0]));
+    plot[0][0] = [1, 10]; // Baker's wheat only (no Nursetulip!)
+
+    const garden = {
+        soil: 0,
+        nextSoil: 0,
+        freeze: 1, // Stale frozen plot left from prior reload (managedFreeze === false!)
+        plantsN: 34,
+        plantsUnlockedN: 2,
+        soils: { dirt: { id: 0, req: 0 }, fertilizer: { id: 1, req: 50 } },
+        plot,
+        plants,
+        plantsById,
+        isTileUnlocked: () => true,
+        getCost: () => 10,
+        harvest(x, y) { this.plot[y][x] = [0, 0]; },
+        useTool(seedId, x, y) { this.plot[y][x] = [seedId + 1, 0]; }
+    };
+
+    const bot = startBot({
+        cookies: 1e9,
+        Objects: { Farm: { id: 2, amount: 350, level: 10, minigameLoaded: true, minigame: garden } }
+    });
+    bot.nodes.set('gardenTool-2', { click() { garden.freeze = garden.freeze ? 0 : 1; } });
+
+    // 1. Stale frozen garden is automatically unfrozen outside click bursts!
+    bot.tick(1000);
+    assert.equal(garden.freeze, 0);
+
+    // 2. Click Frenzy WITHOUT Nursetulip must NOT freeze (preserves Baker's Wheat / Whiskerbloom!)
+    bot.game.buffs = { cf: { name: 'Click frenzy' } };
+    bot.tick(1000);
+    assert.equal(garden.freeze, 0);
+
+    // 3. Click Frenzy WITH Nursetulip DOES auto-freeze, then unfreezes when burst ends!
+    garden.plot[0][1] = [17, 50]; // nursetulip (id 16 -> 17)
+    bot.tick(1000);
+    assert.equal(garden.freeze, 1);
+
+    bot.game.buffs = {};
+    bot.tick(1000);
+    assert.equal(garden.freeze, 0);
+});
+
+test('AchievementBooster unlocks No time like the present via real v2.058 promptGiftRedeem/#giftCode, In her likeness via YouCustomizer, and holds 4 GCs for Four-leaf cookie', () => {
+    const earned = new Set();
+    let promptGiftCalls = 0;
+    const giftInput = { value: '', events: [], dispatchEvent(e) { this.events.push(e.type); } };
+
+    const genes = Array.from({ length: 7 }, (_, i) => ({ id: `g${i}`, n: i }));
+    const currentGenes = [0, 0, 0, 0, 0, 0, 0];
+    const youCustomizer = {
+        genes,
+        currentGenes,
+        offsetGene(id, off) {
+            const idx = Number(id.slice(1));
+            currentGenes[idx] = (currentGenes[idx] + off + 15) % 15;
+            if (currentGenes[0] === 9 && currentGenes[1] === 1 && currentGenes[3] === 2 &&
+                currentGenes[5] === 2 && currentGenes[6] === 0) {
+                earned.add('In her likeness');
+            }
+        }
+    };
+
+    const bot = startBot({
+        cookies: 2e9,
+        fps: 30,
+        promptOn: 0,
+        ascensionMode: 0,
+        Has: name => name === 'Wrapping paper',
+        HasAchiev: name => earned.has(name),
+        Objects: { You: { id: 19, name: 'You', amount: 10 } },
+        YouCustomizer: youCustomizer,
+        promptGiftRedeem() { promptGiftCalls++; this.promptOn = 1; },
+        ClosePrompt() { this.promptOn = 0; }
+    });
+    bot.nodes.set('giftCode', giftInput);
+    bot.nodes.set('promptOption0', {
+        click() {
+            const decoded = Buffer.from(giftInput.value, 'base64').toString('utf8');
+            if (decoded.startsWith('MAIL|')) {
+                earned.add('No time like the present');
+                bot.game.promptOn = 0;
+            }
+        }
+    });
+
+    bot.tick(1000);
+    assert.equal(promptGiftCalls, 1);
+    assert.equal(earned.has('No time like the present'), true);
+    assert.equal(earned.has('In her likeness'), true);
+    assert.deepEqual(currentGenes, [0, 0, 0, 0, 0, 0, 0]); // Restored original clone genes!
+
+    // Four-leaf cookie: briefly holds popping when 4 golden cookies are simultaneously on screen
+    let popped = 0;
+    const mkGc = id => ({ id, type: 'golden', life: 300, pop() { popped++; } });
+    bot.game.shimmers = [mkGc(1), mkGc(2), mkGc(3), mkGc(4)];
+    bot.tick(100);
+    assert.equal(popped, 0); // Held briefly so Game.Win('Four-leaf cookie') can fire!
+});
+
+test('StockManager 500-stock completion sweep and AscensionManager Stock profit hold protect Liquid/Gaseous assets', () => {
+    const earned = new Set();
+    const buys = [];
+    let ascendCalls = 0;
+
+    const goodsById = Array.from({ length: 4 }, (_, id) => ({
+        id,
+        name: `Good${id}`,
+        val: 40,
+        stock: 0,
+        active: true,
+        mode: 0,
+        last: 0
+    }));
+    const market = {
+        officeLevel: 5,
+        brokers: 100,
+        profit: 5_700_000,
+        goodsById,
+        getGoodMaxStock: () => 1000,
+        getRestingVal: () => 50,
+        buyGood(id, qty) {
+            const g = goodsById[id];
+            g.stock += qty;
+            g.last = 1;
+            buys.push({ id, qty });
+            if (goodsById.every(x => x.stock >= 100)) earned.add('Rookie numbers');
+            if (goodsById.every(x => x.stock >= 500)) earned.add('No nobility in poverty');
+        },
+        sellGood() {}
+    };
+
+    const bot = startBot({
+        cookies: 1e15,
+        cookiesPsRawHighest: 1000,
+        prestige: 1000,
+        cookiesReset: 1e21,
+        cookiesEarned: 1e30,
+        HowMuchPrestige: c => Math.floor(Math.pow(c / 1e12, 1 / 3)),
+        HasAchiev: name => earned.has(name),
+        Ascend() { ascendCalls++; },
+        Objects: { Bank: { id: 5, name: 'Bank', amount: 500, level: 3, minigameLoaded: true, minigame: market } }
+    });
+
+    const { AscensionManager, Settings } = bot.context.botModules;
+
+    // 1. At $5.7M profit (holding for Liquid assets), 500-stock sweep is DEFERRED so M.profit doesn't dip, and Auto-Ascend is HELD!
+    bot.tick(1000);
+    assert.equal(ascendCalls, 0);
+    assert.equal(buys.length, 0);
+    assert.ok(AscensionManager.getStockAscensionHold());
+    assert.ok(bot.nodes.get('stat-ascend-meta').innerText.includes('Hold Liquid'));
+
+    // 2. Once Liquid assets is earned ($10.5M, Gaseous OFF), sweep unlocks both 100/500-stock achievements and Auto-Ascend proceeds!
+    market.profit = 10_500_000;
+    earned.add('Liquid assets');
+    assert.equal(AscensionManager.getStockAscensionHold(), null);
+    bot.tick(1000);
+    assert.equal(earned.has('Rookie numbers'), true);
+    assert.equal(earned.has('No nobility in poverty'), true);
+    assert.equal(buys.length, 4);
+    assert.equal(ascendCalls, 1);
+
+    // 4. Turning on Gaseous toggle holds up to $31.536M when Gaseous assets is locked!
+    bot.clickNode('bot-gaseous-btn');
+    assert.equal(Settings.gaseousGoal, true);
+    assert.ok(AscensionManager.getStockAscensionHold()?.label === 'Gaseous');
+});
+
+test('LumpManager Hand-picked & Dragon Curve harvest swap, GrandmaManager Sweetmeats pledge window, and Repeat Garden Sacrifice', () => {
+    const earned = new Set();
+    let lumpClicks = 0;
+    let pledgeBuys = 0;
+    let convertCalls = 0;
+    const now = Date.now();
+
+    const buildings = Array.from({ length: 12 }, (_, id) => building(id, `B${id}`, {
+        amount: 500,
+        level: id === 0 ? 12 : 3,
+        getPrice: () => 1e6
+    }));
+    const huBought = upgrade(1, 'Legacy', { pool: 'prestige', bought: 1 });
+    const elderPact = upgrade(2, 'Elder Pact', { bought: 1 });
+    const elderPledge = upgrade(3, 'Elder Pledge', {
+        unlocked: 1,
+        bought: 0,
+        basePrice: 100,
+        buy() { pledgeBuys++; return 1; }
+    });
+    const sacPins = upgrade(4, 'Sacrificial rolling pins', { bought: 1 });
+
+    const garden = {
+        soil: 0,
+        nextSoil: 0,
+        freeze: 0,
+        plantsN: 34,
+        plantsUnlockedN: 34,
+        soils: { dirt: { id: 0, req: 0 } },
+        plot: Array.from({ length: 6 }, () => Array.from({ length: 6 }, () => [0, 0])),
+        plants: {},
+        plantsById: [],
+        isTileUnlocked: () => true,
+        convert() { convertCalls++; this.plantsUnlockedN = 1; }
+    };
+    buildings[2].minigameLoaded = true;
+    buildings[2].minigame = garden;
+    earned.add('Seedless to nay'); // Already sacrificed once!
+
+    const bot = startBot({
+        cookies: 1e15,
+        lumps: 100,
+        lumpT: 1,
+        lumpMatureAge: 72_000_000,
+        lumpRipeAge: 82_800_000,
+        lumpOverripeAge: 86_400_000,
+        lumpCurrentType: 0, // Normal lump
+        pledgeT: 0,
+        dragonLevel: 27,
+        dragonAura: 15,
+        dragonAura2: 1,
+        dragonLevels: Array.from({ length: 28 }, (_, i) => ({ name: `Lv${i}` })),
+        dragonAuras: {
+            1: { name: 'Breath of Milk' },
+            15: { name: 'Radiant Appetite' },
+            18: { name: 'Reality Bending' },
+            20: { name: "Dragon's Curve" }
+        },
+        SetDragonAura(aura, slot) {
+            if (slot === 0) this.dragonAura = aura;
+            else this.dragonAura2 = aura;
+        },
+        clickLump() { lumpClicks++; earned.add('Hand-picked'); },
+        Has: name => name === 'Elder Pact' || name === 'Sacrificial rolling pins',
+        HasAchiev: name => earned.has(name),
+        Upgrades: { Legacy: huBought, 'Elder Pact': elderPact, 'Elder Pledge': elderPledge, 'Sacrificial rolling pins': sacPins },
+        UpgradesById: [huBought, elderPact, elderPledge, sacPins],
+        Objects: { Farm: buildings[2] },
+        ObjectsById: buildings
+    });
+
+    bot.advance(100_000_000);
+    const simNow = bot.context.Date.now();
+    bot.game.lumpT = simNow - 75_000_000; // Mature (75M >= 72M), NOT ripe (< 82.8M)
+
+    // 1. Hand-picked clicks mature normal lump + swaps Dragon's Curve before clicking!
+    bot.tick(1000);
+    assert.equal(lumpClicks, 1);
+    assert.equal(earned.has('Hand-picked'), true);
+    assert.equal(bot.game.dragonAura, 20); // Dragon's Curve equipped for harvest roll!
+
+    // 2. Repeat Garden Sacrifice triggers at 34/34 even AFTER Seedless to nay when all HU owned & buildings < Lv10!
+    assert.equal(convertCalls, 1);
+
+    // 3. Sweetmeats window: skips Elder Pledge when lump is within 65m of ripening, renews when > 65m away!
+    pledgeBuys = 0;
+    bot.game.lumpT = bot.context.Date.now() - 80_000_000; // 2.8M ms (~46m) to ripe -> inside 65m Sweetmeats window!
+    bot.tick(1000);
+    assert.equal(pledgeBuys, 0);
+
+    bot.game.lumpT = bot.context.Date.now() - 10_000_000; // Far from ripe -> resumes pure Golden Cookie Elder Pledge!
+    bot.tick(1000);
+    assert.equal(pledgeBuys, 1);
+
+    // 4. Completion UI readout & toggle work cleanly
+    assert.equal(bot.nodes.get('bot-complete-btn').innerText, 'Complete: ON');
+    bot.clickNode('bot-complete-btn');
+    assert.equal(bot.nodes.get('bot-complete-btn').innerText, 'Complete: OFF');
+});
+
+test('Endgame combo protection: blocks FtHoF/Loans during severe Loan interest debuffs, gates solo Frenzy in deep endgame, protects expensive buildings from Godzamok & Dragon aura bleeding', () => {
+    const loansTaken = [];
+    const castSpells = [];
+    const wizard = building(7, 'Wizard tower', {
+        amount: 500, level: 3, price: 1e61, getPrice: () => 1e61,
+        minigameLoaded: true,
+        minigame: {
+            magic: 100, magicM: 100, spellsCastTotal: 0,
+            spells: {
+                'hand of fate': { name: 'Force the Hand of Fate', costMin: 10, costPercent: 0.6 },
+                "haggler's charm": { name: "Haggler's Charm", costMin: 10, costPercent: 0.1 }
+            },
+            castSpell(spell) { castSpells.push(spell.name); return true; }
+        }
+    });
+    const farm = building(2, 'Farm', { amount: 900, storedTotalCps: 0, price: 1e60, getPrice: () => 1e60 });
+    const prism = building(13, 'Prism', { amount: 750, storedTotalCps: 0, price: 1e63, getPrice: () => 1e63 });
+    const you = building(19, 'You', { amount: 600, storedTotalCps: 1e55, price: 5e62, getPrice: () => 5e62, sacrifice(n) { this.amount -= n; } });
+
+    const objectsById = [];
+    objectsById[2] = farm;
+    objectsById[7] = wizard;
+    objectsById[13] = prism;
+    objectsById[19] = you;
+
+    const bot = startBot({
+        seed: 'eyhtp',
+        season: 'fools',
+        prestige: 2e17,
+        cookies: 1e61,
+        cookiesEarned: 4.5e66,
+        cookiesPs: 1e56,
+        cookiesPsRaw: 1e56,
+        cookiesPsRawHighest: 1e56,
+        globalCpsMult: 1,
+        dragonLevel: 27,
+        dragonAura: 15, // Radiant Appetite
+        dragonAura2: 3, // Elder Battalion
+        BuildingsOwned: 2750,
+        hasGod: name => name === 'ruin' ? 1 : false,
+        Objects: {
+            'Wizard tower': wizard,
+            Bank: { id: 5, amount: 900, minigameLoaded: true, minigame: { officeLevel: 5, takeLoan: n => loansTaken.push(n) } }
+        },
+        ObjectsById: objectsById
+    });
+
+    // Align wizard.minigame.spellsCastTotal to a Click Frenzy slot for seed 'eyhtp' + fools (460 is Click Frenzy!)
+    wizard.minigame.spellsCastTotal = 460;
+    const { Intelligence, ComboManager, GodzamokManager, DragonManager } = bot.context.botModules;
+
+    // 1. Severe Loan 1 interest (-75%) blocks FtHoF even on stacked Frenzy + Building Special AND blocks taking new Loans!
+    bot.game.buffs = {
+        f: { name: 'Frenzy', multCpS: 7 },
+        bs: { name: 'High-five', type: { name: 'building buff' }, arg2: 0, multCpS: 80 },
+        l1i: { name: 'Loan 1 (interest)', multCpS: 0.25 }
+    };
+    assert.equal(ComboManager.getComboState().hasSevereCpsDebuff, true);
+    assert.equal(Intelligence._shouldCastIntoNaturalBuffs(wizard.minigame, true, false, true), false);
+
+    bot.game.buffs.cf = { name: 'Click frenzy', multClick: 777 };
+    ComboManager.tick();
+    assert.deepEqual(loansTaken, []); // Never takes Loan 2 while Loan 1 interest is active!
+
+    // 2. Deep-endgame stacked-buff gating: solo Frenzy (no BS/DH) holds Click Frenzy instead of wasting it!
+    bot.game.buffs = { f: { name: 'Frenzy', multCpS: 7 } };
+    assert.equal(ComboManager.getComboState().hasSevereCpsDebuff, false);
+    assert.equal(Intelligence._shouldCastIntoNaturalBuffs(wizard.minigame, true, false, false), false);
+
+    // Once Natural Frenzy + Building Special stack (with no severe debuff) -> fires immediately!
+    bot.game.buffs = {
+        f: { name: 'Frenzy', multCpS: 7 },
+        bs: { name: 'High-five', type: { name: 'building buff' }, arg2: 0, multCpS: 80 }
+    };
+    assert.equal(Intelligence._shouldCastIntoNaturalBuffs(wizard.minigame, true, false, true), true);
+
+    // 3. Godzamok cost guard: on Mega-Combo with 1e61 bank, sells core Farm (rebuy ~6.67e60) but PROTECTS expensive non-core Prism (rebuy ~6.67e63 >> 50% bank)!
+    bot.game.buffs = {
+        f: { name: 'Frenzy', multCpS: 7 },
+        bs: { name: 'High-five', type: { name: 'building buff' }, arg2: 0, multCpS: 80 },
+        cf: { name: 'Click frenzy', multClick: 777 }
+    };
+    GodzamokManager.isActive = false;
+    GodzamokManager.executeSell(bot.game.buffs);
+    assert.equal(farm.amount, 10);   // Core target sold for Godzamok boost
+    assert.equal(prism.amount, 750); // Expensive high-tier Prism protected!
+
+    // 4. Dragon low-bank sacrifice protection: when You costs 5e62 (> 20% of 1e61 bank), Combo-Hunting swap does NOT sacrifice You!
+    bot.game.buffs = {};
+    DragonManager.tick();
+    assert.equal(you.amount, 600);
+    assert.deepEqual(new Set([bot.game.dragonAura, bot.game.dragonAura2]), new Set([15, 3]));
+});
+
+test('v9.2.0 REA-verified upgrades: GFD 0.50 floor predictor, Fortune GC hold, Cyclius/Rigidel Pantheon, Cursed Finger free garden, and Cursor Lv20 Luminous gloves', () => {
+    let tickerClicks = 0;
+    let pledgeBought = 0;
+    const grimoire = {
+        magic: 100,
+        magicM: 100,
+        spellsCastTotal: 10,
+        spells: {
+            "gambler's fever dream": { costMin: 3, costPercent: 0.05 },
+            "haggler's charm": { costMin: 10, costPercent: 0.1 },
+            'conjure baked goods': { costMin: 2, costPercent: 0.4 },
+            'hand of fate': { costMin: 10, costPercent: 0.6 },
+            'spontaneous edifice': { costMin: 20, costPercent: 0.75 },
+            'stretch time': { costMin: 8, costPercent: 0.2 },
+            'diminish ineptitude': { costMin: 5, costPercent: 0.2 },
+            'resurrect abomination': { costMin: 20, costPercent: 0.1 }
+        },
+        getSpellCost(sp) { return Math.floor((sp.costMin || 0) + this.magicM * (sp.costPercent || 0)); },
+        castSpell() { return true; }
+    };
+
+    const slotted = [];
+    const pantheon = {
+        swaps: 3,
+        slot: [2, 8, 9],
+        gods: {
+            ruin: { id: 2, name: 'Godzamok' },
+            mother: { id: 8, name: 'Mokalsium' },
+            labor: { id: 9, name: 'Muridal' },
+            ages: { id: 4, name: 'Cyclius' },
+            order: { id: 10, name: 'Rigidel' }
+        },
+        dragGod(god) { this._dragged = god; },
+        hoverSlot(idx) { this._hover = idx; },
+        dropGod() {
+            if (this._dragged && typeof this._hover === 'number') {
+                this.slot[this._hover] = this._dragged.id;
+                slotted.push({ god: this._dragged.name, slot: this._hover });
+                this.swaps--;
+            }
+        }
+    };
+
+    const cursor = building(0, 'Cursor', { amount: 500, level: 12, levelUp() { this.level++; bot.game.lumps -= this.level; } });
+    const farm = building(2, 'Farm', { amount: 500, level: 10, levelUp() { this.level++; } });
+    const temple = building(6, 'Temple', { amount: 500, level: 10, minigameLoaded: true, minigame: pantheon });
+    const wizard = building(7, 'Wizard tower', { amount: 500, level: 10, minigameLoaded: true, minigame: grimoire });
+
+    const bot = startBot({
+        seed: 'rea92',
+        cookies: 1e30,
+        cookiesPs: 0, // Cursed finger active!
+        cookiesPsRaw: 1e20,
+        BuildingsOwned: 2000, // Multiple of 10 for Rigidel!
+        lumps: 150,
+        lumpT: Date.now() - (22.5 * 3600 * 1000),
+        lumpMatureAge: 20 * 3600 * 1000,
+        lumpRipeAge: 23 * 3600 * 1000, // 30m until ripe!
+        lumpOverripeAge: 24 * 3600 * 1000,
+        lumpCurrentType: 0,
+        elderWrath: 3,
+        dragonLevel: 27,
+        dragonLevels: new Array(28).fill({}),
+        dragonAura: 15,
+        dragonAura2: 3,
+        Has: name => name === 'Aura gloves' || name === 'Luminous gloves' || name === 'Elder Pledge',
+        HasAchiev: name => name === 'Sweetmeats',
+        tickerL: { click: () => { tickerClicks++; } },
+        TickerEffect: { type: 'fortune', sub: 'fortuneGC' },
+        TickerAge: 250,
+        Upgrades: {
+            'Elder Pledge': { name: 'Elder Pledge', unlocked: 1, bought: 0, basePrice: 1e6, getPrice: () => 1e6, buy() { pledgeBought++; bot.game.elderWrath = 0; return true; } }
+        },
+        Objects: { Cursor: cursor, Farm: farm, Temple: temple, 'Wizard tower': wizard },
+        ObjectsById: [cursor, farm, temple, wizard]
+    });
+
+    const { FtHoFPlanner, GameBridge, PantheonManager, GardenManager, LumpManager } = bot.context.botModules;
+
+    // 1. GFD deterministic predictor respects 0.50 floor and blocks dangerous backfire rolls
+    let sawSafe = false;
+    let sawBlocked = false;
+    for (let off = 0; off < 60; off++) {
+        const pred = FtHoFPlanner.predictGFD(off, { grimoire });
+        assert.equal(pred.innerFailChance, 0.5);
+        assert.ok(pred.spellKey && pred.spellKey !== "gambler's fever dream");
+        if (pred.isSafeBurn) sawSafe = true;
+        else sawBlocked = true;
+    }
+    assert.ok(sawSafe && sawBlocked, 'predictGFD should distinguish safe GFD burns from dangerous backfires under 0.50 floor');
+
+    // 2. Fortune GC ticker holds when idle and fires immediately during Frenzy or near expiry
+    bot.game.buffs = {};
+    assert.equal(GameBridge.clickTicker(), false);
+    assert.equal(tickerClicks, 0);
+    bot.game.buffs = { f: { name: 'Frenzy', multCpS: 7 } };
+    assert.equal(GameBridge.clickTicker(), true);
+    assert.equal(tickerClicks, 1);
+
+    // Expiring soon (TickerAge <= 60) also fires while idle so it is never wasted
+    bot.game.buffs = {};
+    bot.game.TickerAge = 45;
+    assert.equal(GameBridge.clickTicker(), true);
+    assert.equal(tickerClicks, 2);
+
+    // 3. Cursed Finger free garden planting window
+    bot.game.buffs = { cfing: { name: 'Cursed finger' } };
+    bot.game.cookiesPs = 0;
+    assert.equal(GardenManager.isExpensiveToPlant({ cost: 125 }), false);
+
+    // 4. Pantheon: Rigidel slots in Jade when BuildingsOwned % 10 === 0 & lump <= 90m from ripe, and Cyclius sine math matches live code
+    bot.game.buffs = {};
+    const nowT = bot.context.Date.now();
+    bot.game.lumpT = 1000;
+    bot.game.lumpMatureAge = Math.max(100, nowT - 10_000);
+    bot.game.lumpRipeAge = (nowT - 1000) + 30 * 60 * 1000; // 30m until ripe!
+    bot.game.lumpOverripeAge = bot.game.lumpRipeAge + 3600 * 1000;
+    const peakJadeMs = 6 * 3600 * 1000; // 6h UTC -> sin(pi/2) = +1.0 -> +15% CpS in Jade!
+    assert.ok(Math.abs(PantheonManager.getCycliusBonus(2, peakJadeMs) - 0.15) < 1e-9);
+    PantheonManager.tick();
+    assert.equal(pantheon.slot[2], 10); // Rigidel ('order') slotted in Jade!
+
+    // 5. LumpManager: Cursor Lv12 -> Lv13+ with Aura gloves + Luminous gloves, and Elder Pledge before lump harvest once Sweetmeats is won
+    bot.game.lumpRipeAge = Math.max(100, (nowT - 1000) - 60_000); // Ripe now!
+    LumpManager._maybeEquipDragonsCurveForHarvest();
+    assert.equal(pledgeBought, 1);
+    assert.equal(bot.game.elderWrath, 0);
+
+    LumpManager.tick();
+    assert.equal(cursor.level, 13);
 });
